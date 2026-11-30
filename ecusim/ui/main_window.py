@@ -135,7 +135,11 @@ class MainWindow(QMainWindow):
         snd = read_config(ctl.config_path, "sound")
         d.volume.setValue(int(snd.get("volume", 70)))
         self.sound.volume = d.volume.value() / 100.0
+        i = d.sound_type.findData(snd.get("type", "stock"))
+        d.sound_type.setCurrentIndex(max(i, 0))
+        self.sound.set_profile(d.sound_type.currentData())
         d.volume.valueChanged.connect(self._sound_volume)
+        d.sound_type.currentIndexChanged.connect(self._sound_type)
         d.sound.toggled.connect(self._sound_toggled)
         if snd.get("enabled"):
             d.sound.setChecked(True)
@@ -306,10 +310,15 @@ class MainWindow(QMainWindow):
         self.sound.volume = v / 100.0
         self._save_sound()
 
+    def _sound_type(self, _index: int) -> None:
+        self.sound.set_profile(self.driver.sound_type.currentData())
+        self._save_sound()
+
     def _save_sound(self) -> None:
+        d = self.driver
         try:
-            write_config(self.ctl.config_path, "sound",
-                         {"enabled": self.driver.sound.isChecked(), "volume": self.driver.volume.value()})
+            write_config(self.ctl.config_path, "sound", {"enabled": d.sound.isChecked(), "volume": d.volume.value(),
+                                                         "type": d.sound_type.currentData()})
         except OSError:
             pass
 

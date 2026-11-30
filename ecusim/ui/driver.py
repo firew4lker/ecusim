@@ -7,6 +7,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -17,6 +18,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from ..sound.synth import PROFILE_NAMES
 
 KEY_POSITIONS = ["off", "acc", "on", "start"]
 
@@ -194,7 +197,11 @@ class DriverPanel(QWidget):
         self.volume.setRange(0, 100)
         self.volume.setValue(70)
         self.volume.setToolTip("Engine sound volume")
-        for w in (self.handbrake, self.ac, self.lights, self.sound, self.volume):
+        self.sound_type = QComboBox()
+        for key, label in PROFILE_NAMES.items():
+            self.sound_type.addItem(label, key)
+        self.sound_type.setToolTip("Stock: the exhaust through a silencer. Sport: a straight pipe.")
+        for w in (self.handbrake, self.ac, self.lights, self.sound, self.volume, self.sound_type):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         key_box = QGroupBox("Ignition")
@@ -241,6 +248,7 @@ class DriverPanel(QWidget):
         sl.addWidget(self.lights, 1, 0)
         sl.addWidget(self.sound, 2, 0)
         sl.addWidget(self.volume, 2, 1)
+        sl.addWidget(self.sound_type, 3, 0, 1, 2)
 
         help_lbl = QLabel(
             "<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-5 R N gears · "

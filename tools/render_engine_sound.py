@@ -5,6 +5,7 @@
     python3 tools/render_engine_sound.py out/start_rev.wav
     python3 tools/render_engine_sound.py out/misfire.wav --fault coil:3
     python3 tools/render_engine_sound.py out/knock.wav --fault bad_fuel --scenario pull
+    python3 tools/render_engine_sound.py out/sport.wav --profile sport
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ def main() -> int:
     ap.add_argument("--fault", action="append", default=[], help="fault key, optionally :cylinder (e.g. coil:3)")
     ap.add_argument("--cold", action="store_true", help="cold engine (default warm)")
     ap.add_argument("--volume", type=float, default=1.0)
+    ap.add_argument("--profile", choices=["stock", "sport"], default="stock", help="sound type (default stock)")
     args = ap.parse_args()
 
     sim = Simulator(ambient_c=20.0, seed=3)
@@ -54,7 +56,7 @@ def main() -> int:
     for f in args.fault:
         key, _, cyl = f.partition(":")
         sim.faults.set(FaultSetting(key, cylinder=int(cyl) if cyl else 1))
-    synth = EngineSound(SR)
+    synth = EngineSound(SR, profile=args.profile)
     steps = script(args.scenario)
     n_per = int(SR * sim.dt)
     chunks = []

@@ -12,7 +12,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer
 
-from .synth import EngineSound
+from .synth import PROFILES, EngineSound
 
 SR = 44100
 BLOCK = SR // 100  # 10 ms
@@ -36,6 +36,7 @@ class EngineSoundPlayer(QObject):
         super().__init__(parent)
         self.source = source
         self.volume = 0.7
+        self.profile = "stock"
         self.error = ""
         self._sink = None
         self._io = None
@@ -72,10 +73,16 @@ class EngineSoundPlayer(QObject):
             sink.stop()
             return False
         self._sink, self._io = sink, io
-        self._synth = EngineSound(SR)
+        self._synth = EngineSound(SR, profile=self.profile)
         self._timer.start()
         self._feed()
         return True
+
+    def set_profile(self, profile: str) -> None:
+        """Sound type (see synth.PROFILES); takes effect at once while playing."""
+        self.profile = profile if profile in PROFILES else "stock"
+        if self._synth is not None:
+            self._synth = EngineSound(SR, profile=self.profile)
 
     def stop(self) -> None:
         self._timer.stop()

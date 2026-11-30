@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-from ecusim.sound.synth import FIRING_ORDER, EngineSound
+from ecusim.sound.synth import FIRING_ORDER, PROFILES, EngineSound
 
 SR = 44100
 
@@ -18,8 +18,8 @@ def state(rpm=800.0, strength=0.3, misfire=(0, 0, 0, 0), **extra):
     return s
 
 
-def render(seconds, s, seed=1):
-    syn = EngineSound(SR, seed)
+def render(seconds, s, seed=1, profile="stock"):
+    syn = EngineSound(SR, seed, profile)
     blocks = [syn.render(441, s) for _ in range(int(seconds * 100))]
     return np.concatenate(blocks)
 
@@ -30,12 +30,30 @@ def band_db(x, lo, hi):
     return 10 * np.log10(spec[(f >= lo) & (f < hi)].sum() + 1e-12)
 
 
-def slot_peaks(x, rpm):
-    """Peak level of each firing slot after the first second (the synth's rpm glide settles)."""
+def slot_energy(x, rpm):
+    """RMS of each firing slot after the first second (the synth's rpm glide settles). Energy, not peaks: the
+    silencer rounds off each beat's attack, but the ear still follows the loudness of every beat."""
     hop = SR * 30.0 / rpm
     start = SR
     n = int((len(x) - start) / hop) - 1
-    return np.array([np.abs(x[int(start + i * hop): int(start + (i + 1) * hop)]).max() for i in range(n)])
+    return np.array([np.sqrt(np.mean(x[int(start + i * hop): int(start + (i + 1) * hop)] ** 2)) for i in range(n)])
+
+
+def weak_share(x, rpm):
+    e = slot_energy(x, rpm)
+    return (e < 0.6 * np.median(e)).mean()
+
+
+def lope_db(x, rpm):
+    """Loudness pulsing once per engine cycle (4 firings), relative to the firing beat: a dead cylinder."""
+    env = np.convolve(np.abs(x[SR:]), np.ones(SR // 200) / (SR // 200), "same")
+    spec = np.abs(np.fft.rfft(env - env.mean()))
+    f = np.fft.rfftfreq(len(env), 1 / SR)
+
+    def at(f0):
+        return spec[(f > f0 * 0.95) & (f < f0 * 1.05)].max()
+
+    return 20 * np.log10(at(rpm / 120.0) / at(rpm / 30.0))
 
 
 def test_silent_when_stopped():
@@ -55,21 +73,21 @@ def test_firing_rate_follows_rpm():
     assert syn._slot - slot0 == pytest.approx(1800 / 30 * 2, abs=1)  # 4-cyl: rpm/30 firings per second
 
 
-def test_dead_cylinder_is_a_missing_beat():
+@pytest.mark.parametrize("profile", list(PROFILES))
+def test_dead_cylinder_is_a_missing_beat(profile):
     rpm = 750.0
-    healthy = slot_peaks(render(3, state(rpm)), rpm)
-    dead = slot_peaks(render(3, state(rpm, misfire=(0, 0, 1.0, 0))), rpm)
-    assert (healthy < 0.5 * np.median(healthy)).sum() == 0
-    weak = dead < 0.5 * np.median(dead)
-    assert 0.15 < weak.mean() < 0.35  # one firing in four
+    healthy = render(4, state(rpm), profile=profile)
+    dead = render(4, state(rpm, misfire=(0, 0, 1.0, 0)), profile=profile)
+    assert weak_share(healthy, rpm) == 0.0
+    assert 0.15 < weak_share(dead, rpm) < 0.35  # one firing in four
+    assert lope_db(dead, rpm) - lope_db(healthy, rpm) > 15  # the engine "lopes" once per cycle
     assert len(FIRING_ORDER) == 4
 
 
-def test_random_misfire_drops_some_beats():
+@pytest.mark.parametrize("profile", list(PROFILES))
+def test_random_misfire_drops_some_beats(profile):
     rpm = 750.0
-    x = slot_peaks(render(4, state(rpm, misfire=(0.1,) * 4)), rpm)
-    weak = (x < 0.5 * np.median(x)).mean()
-    assert 0.03 < weak < 0.2
+    assert 0.04 < weak_share(render(4, state(rpm, misfire=(0.1,) * 4), profile=profile), rpm) < 0.25
 
 
 def test_louder_and_brighter_with_load_and_speed():
@@ -79,15 +97,16 @@ def test_louder_and_brighter_with_load_and_speed():
     assert 15 < gain < 35
 
 
+@pytest.mark.parametrize("profile", list(PROFILES))
 @pytest.mark.parametrize("rpm,strength,extra,lo,hi,min_db", [
     (2500.0, 0.8, {"knock_int": 3.0}, 6300, 7100, 6),  # metallic ping under load
     (760.0, 0.23, {"leak_gps": 1.0}, 3000, 9000, 6),  # vacuum leak hiss at idle
     (760.0, 0.23, {"exh_leak": 0.1}, 4500, 8000, 4),  # exhaust leak tick at idle
     (760.0, 0.23, {"fan": 2.0}, 300, 1500, 1),  # cooling fan heard over the idle
 ])
-def test_audible_faults(rpm, strength, extra, lo, hi, min_db):
-    base = render(2, state(rpm, strength))[SR:]
-    fault = render(2, state(rpm, strength, **extra))[SR:]
+def test_audible_faults(rpm, strength, extra, lo, hi, min_db, profile):
+    base = render(2, state(rpm, strength), profile=profile)[SR:]
+    fault = render(2, state(rpm, strength, **extra), profile=profile)[SR:]
     assert band_db(fault, lo, hi) - band_db(base, lo, hi) > min_db
 
 
@@ -96,6 +115,17 @@ def test_starter_and_fuel_pump():
     assert np.sqrt(np.mean(crank ** 2)) > 0.01
     prime = render(1, state(0.0, 0.0, fuel_pump=1.0, maf_true_gps=0.0))[SR // 2:]
     assert 0.001 < np.sqrt(np.mean(prime ** 2)) < 0.02
+
+
+def test_stock_is_muffled_sport_is_not():
+    def high_share(profile):
+        x = render(2, state(3000.0, 0.7, maf_true_gps=25.0), profile=profile)[SR:]
+        spec = np.abs(np.fft.rfft(x)) ** 2
+        f = np.fft.rfftfreq(len(x), 1 / SR)
+        return spec[f > 1000].sum() / spec.sum()
+
+    assert high_share("stock") < 0.5 * high_share("sport")
+    assert EngineSound(SR, profile="nonsense").profile == "stock"
 
 
 def test_master_is_bounded():

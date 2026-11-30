@@ -176,7 +176,11 @@ def test_engine_sound_switch(app, tmp_path):
             assert not d.sound.isChecked() and "No sound" in d.sound.toolTip()
         else:
             assert d.sound.isChecked() and w.sound.playing
-            assert json.loads((tmp_path / "config.json").read_text())["sound"] == {"enabled": True, "volume": 0}
+            saved = json.loads((tmp_path / "config.json").read_text())["sound"]
+            assert saved == {"enabled": True, "volume": 0, "type": "stock"}
+            d.sound_type.setCurrentIndex(d.sound_type.findData("sport"))
+            assert w.sound.profile == "sport" and w.sound._synth.profile == "sport"
+            assert json.loads((tmp_path / "config.json").read_text())["sound"]["type"] == "sport"
             QTest.keyClick(w, Qt.Key.Key_M)
             assert not w.sound.playing
     finally:

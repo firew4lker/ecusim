@@ -766,7 +766,14 @@ Synthesized from the simulation, not played from recordings, so that what happen
 - **Calibration** against a reference recording of a 4-cylinder start-and-rev (not shipped): energy centroid
   ≈ 2 kHz on revs, ~20 dB between idle and blips. `tools/render_engine_sound.py` renders any scenario and
   fault to a WAV without an audio device.
-- **UI:** *Engine sound (M)* and volume under *Switches*, saved in `config.json`; silent while paused.
+- **Sound types** (`PROFILES`): *stock* passes everything leaving the tailpipe (exhaust body, combustion burst,
+  pumping puffs) through a silencer: 4th-order low pass at 380 Hz with a chamber resonance at 105 Hz; intake
+  roar 120 Hz–1.1 kHz; plus a quiet mechanical layer (valve clicks at 8 per camshaft revolution, injector and
+  belt noise, 1.5–6.5 kHz) that carries the top end, as when standing next to a car. *Sport* is a straight
+  pipe (no silencer, brighter burst, roar to 3 kHz, no mechanical layer). Knock (engine block) and an exhaust
+  leak before the catalyst are never muffled. A dead cylinder is still obvious through the silencer: the
+  loudness pulses once per engine cycle (dead vs healthy: +33 dB stock, +21 dB sport at the cycle rate).
+- **UI:** *Engine sound (M)*, volume and sound type under *Switches*, saved in `config.json`; silent while paused.
 
 ## 10. Persistence
 | File | Contents | Survives |

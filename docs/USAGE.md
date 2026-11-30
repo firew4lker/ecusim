@@ -109,7 +109,7 @@ The coolant gauge behaves like a real one: the needle stays in the middle across
 | **Hand throttle** | slider under the pedals: holds the gas at a set level | **[** and **]** move it in 5 % steps, **G** releases it |
 | Gears | click a position on the gear lever | **1**–**5**, **R**, **N** |
 | Handbrake, lights, A/C | tick boxes | **H**, **L** |
-| **Engine sound** | *Engine sound* tick box and volume slider under *Switches* | **M** |
+| **Engine sound** | *Engine sound* tick box, volume slider and sound type under *Switches* | **M** |
 
 Right-click a pedal to make it stay where you leave it. The pedal also adds gas on top of the hand throttle;
 when you release it, the gas returns to the hand-throttle level.
@@ -128,8 +128,10 @@ Several tests (catalyst, EVAP) need a steady cruise, and the hand throttle makes
 
 **Engine sound.** Tick **Engine sound** (or press **M**) to hear the engine: the starter, the fuel pump at key-on,
 every cylinder firing, the cooling fan. Faults are heard too: a misfire is a missing beat, knock a metallic
-rattle, a vacuum leak a hiss, an exhaust leak a tick (scenario [I](#i-listening-to-the-engine)). The sound
-stops while the simulation is paused. It needs an audio output; on Arch Linux also the `qt6-multimedia`
+rattle, a vacuum leak a hiss, an exhaust leak a tick (scenario [I](#i-listening-to-the-engine)). Choose the
+sound type: **Stock (silencer)**, an ordinary car, or **Sport (straight pipe)**, loud and bright. On the stock
+car knock and an exhaust leak stand out more, as they do in real life: they do not pass through the silencer.
+The sound stops while the simulation is paused. It needs an audio output; on Arch Linux also the `qt6-multimedia`
 package. The choice and volume are remembered.
 
 **Speeding up time.** A real warm-up takes 12–15 minutes at idle. **Environment → Time acceleration** runs the

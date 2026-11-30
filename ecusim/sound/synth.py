@@ -12,6 +12,10 @@ Layered on top, each following the simulation:
 - exhaust leak before the catalyst: a sharp tick on every firing;
 - vacuum leak / PCV hose: a hiss growing with the leak flow;
 - starter motor whine and gear noise while cranking; fuel-pump prime buzz at key-on; cooling-fan whoosh.
+
+Two sound types (``PROFILES``): "stock", with a silencer that filters everything leaving the tailpipe (low
+pass with a chamber resonance), and "sport", a straight pipe. Knock (from the engine block) and an exhaust leak
+before the catalyst (escaping before the silencer) are never muffled, so on the stock car they stand out.
 """
 
 from __future__ import annotations
@@ -21,6 +25,16 @@ import math
 import numpy as np
 
 FIRING_ORDER = (0, 2, 3, 1)  # cylinders 1-3-4-2
+
+PROFILES = {
+    # silencer: low pass at muffler_hz with a chamber resonance; quieter, rounder intake roar
+    "stock": {"muffler_hz": 380.0, "chamber_hz": 105.0, "crack": 0.6, "roar": (120.0, 1100.0, 0.5), "gain": 0.85,
+              "mech": 1.0},
+    # straight pipe: no silencer, bright combustion crack, full intake roar
+    "sport": {"muffler_hz": None, "chamber_hz": None, "crack": 1.0, "roar": (250.0, 3000.0, 1.0), "gain": 1.0,
+              "mech": 0.0},
+}
+PROFILE_NAMES = {"stock": "Stock (silencer)", "sport": "Sport (straight pipe)"}
 _TWO_PI = 2.0 * math.pi
 
 
@@ -45,11 +59,24 @@ def _shaped_noise(rng: np.random.Generator, n: int, sr: int, lo: float, hi: floa
     return out / rms if rms > 0 else out
 
 
+def _muffle(ir: np.ndarray, sr: int, fc: float, chamber_hz: float) -> np.ndarray:
+    """What a silencer does to a pressure pulse: steep low pass, and a chamber resonance that adds a soft boom."""
+    n = len(ir)
+    f = np.fft.rfftfreq(2 * n, 1.0 / sr)
+    h = 1.0 / (1.0 + (f / fc) ** 4) * (1.0 + 1.2 * np.exp(-(((f - chamber_hz) / 35.0) ** 2)))
+    return np.fft.irfft(np.fft.rfft(ir, 2 * n) * h, 2 * n)[:n]
+
+
 class EngineSound:
     """Call ``render(n, state)`` with consecutive blocks; ``state`` is ``Simulator.snapshot()``."""
 
-    def __init__(self, sr: int = 44100, seed: int = 1):
+    def __init__(self, sr: int = 44100, seed: int = 1, profile: str = "stock"):
         self.sr = sr
+        self.profile = profile if profile in PROFILES else "stock"
+        prof = PROFILES[self.profile]
+        self._roar_band = prof["roar"]
+        self._gain = prof["gain"]
+        self._mech = prof["mech"]
         self.rng = np.random.default_rng(seed)
         r = self.rng
         n_ir = int(0.09 * sr)
@@ -69,6 +96,11 @@ class EngineSound:
         # Pumping puff of a cylinder that does not burn: soft, dull
         self.ir_puff = _shaped_noise(r, n_ir, sr, 60, 600) * np.exp(-t / 0.012)
         self.ir_puff /= np.abs(self.ir_puff).max()
+        self.ir_crack *= prof["crack"]
+        self.ir_crack2 *= prof["crack"]
+        if prof["muffler_hz"]:
+            for name in ("ir_body", "ir_crack", "ir_crack2", "ir_puff"):
+                setattr(self, name, _muffle(getattr(self, name), sr, prof["muffler_hz"], prof["chamber_hz"]))
         n_short = int(0.02 * sr)
         ts = np.arange(n_short) / sr
         self.ir_ping = np.exp(-ts / 0.0035) * np.sin(_TWO_PI * 6700 * ts) * (1 + 0.5 * np.sin(_TWO_PI * 13100 * ts))
@@ -80,6 +112,7 @@ class EngineSound:
         self._slot = 0
         self._starter_ph = 0.0
         self._pump_ph = 0.0
+        self._cam_ph = 0.0
         self._sm: dict[str, float] = {}  # smoothed levels
 
     # ------------------------------------------------------------------ helpers
@@ -126,16 +159,16 @@ class EngineSound:
                 bright = 0.25 + 1.4 * min(strength, 1.2)
                 mix = 0.15 * self.rng.random()
                 crack = (1.0 - mix) * self.ir_crack[:m] + mix * self.ir_crack2[:m]
-                seg += a * (self.ir_body[:m] + bright * 0.5 * crack)
+                seg += self._gain * a * (self.ir_body[:m] + bright * 0.5 * crack)
                 env[idx] += a
                 if knock > 0.05 and self.rng.random() < min(1.0, knock / 2.5):
                     k = min(len(self.ir_ping), m)
                     seg[:k] += 0.5 * a * min(1.0, knock / 3.0) * self.ir_ping[:k]
                 if exh_leak > 0.0:
                     k = min(len(self.ir_tick), m)
-                    seg[:k] += a * min(1.0, exh_leak * 6.0) * 0.9 * self.ir_tick[:k]
+                    seg[:k] += a * min(1.0, exh_leak * 6.0) * 1.8 * self.ir_tick[:k]
             elif rpm[idx] > 30.0:  # rotating but not burning: compression / pumping puff
-                seg += 0.07 * level * self.ir_puff[:m]
+                seg += self._gain * 0.07 * level * self.ir_puff[:m]
 
         block, self._tail = out[:n], out[n:].copy()
 
@@ -148,7 +181,17 @@ class EngineSound:
             pulse = np.convolve(env, k)[:n]
             pulse = pulse / (pulse.max() + 1e-9)
             amp = np.linspace(r0, r1, n) * (0.55 + 0.45 * pulse)
-            block += amp * self._noise(n, 250, 3000, 0.2)
+            lo, hi, g = self._roar_band
+            block += g * amp * self._noise(n, lo, hi, 0.2)
+
+        # ---- the engine itself: valvetrain ticking at camshaft speed, injectors, belt and alternator whirr.
+        # Quiet; on the silenced car it is what carries the "top end" of the sound.
+        m0, m1 = self._smooth("mech", self._mech * 0.00003 * rpm1 if turning else 0.0, n, 0.08)
+        if m1 > 1e-6 or m0 > 1e-6:
+            cam = self._cam_ph + np.cumsum(rpm / 60.0 / 2.0 * 8.0 / sr)  # 8 intake + 8 exhaust valves: 8 lifts/cam rev
+            self._cam_ph = float(cam[-1] % 1.0)
+            ticks = np.exp(-(cam % 1.0) / 0.08)  # a short click each valve opening
+            block += np.linspace(m0, m1, n) * (0.5 + ticks) * self._noise(n, 1500, 6500)
 
         # ---- vacuum leak hiss (flow through the hole)
         h0, h1 = self._smooth("hiss", 0.05 * math.sqrt(max(0.0, float(s.get("leak_gps", 0.0)))), n, 0.1)
