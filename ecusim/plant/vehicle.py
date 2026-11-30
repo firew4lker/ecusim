@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Longitudinal vehicle and driveline: clutch (stick-slip), 5-speed gearbox, road load, brakes (DESIGN §4.9)."""
+"""Longitudinal vehicle and driveline: clutch (stick-slip), 6-speed gearbox, road load, brakes (DESIGN §4.9)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,9 @@ from ..core.tables import clamp
 from .engine import EngineCore
 
 G = 9.81
-GEAR_RATIOS = {-1: -3.50, 0: 0.0, 1: 3.55, 2: 1.90, 3: 1.28, 4: 0.95, 5: 0.76}
-GEAR_NAMES = {-1: "R", 0: "N", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5"}
+# 6th is an overdrive economy gear (~2250 rpm at 100 km/h); top speed is still reached in 5th
+GEAR_RATIOS = {-1: -3.50, 0: 0.0, 1: 3.55, 2: 1.90, 3: 1.28, 4: 0.95, 5: 0.76, 6: 0.64}
+GEAR_NAMES = {-1: "R", 0: "N", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"}
 
 
 @dataclass

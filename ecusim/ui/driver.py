@@ -127,18 +127,18 @@ class Pedal(QWidget):
 
 
 class Shifter(QWidget):
-    """Clickable H-pattern: R 1 3 5 on top, 2 4 below, N in the middle."""
+    """Clickable H-pattern: R 1 3 5 on top, 2 4 6 below, N in the middle."""
 
     gear_requested = Signal(int)
 
-    LAYOUT = {-1: (0, 0), 1: (1, 0), 3: (2, 0), 5: (3, 0), 2: (1, 2), 4: (2, 2), 0: (1.5, 1)}
+    LAYOUT = {-1: (0, 0), 1: (1, 0), 3: (2, 0), 5: (3, 0), 2: (1, 2), 4: (2, 2), 6: (3, 2), 0: (1.5, 1)}
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.gear = 0
         self.refused = False
         self.setMinimumSize(200, 110)
-        self.setToolTip("Click a gear (keyboard: 1-5, R, N). Needs the clutch pressed.")
+        self.setToolTip("Click a gear (keyboard: 1-6, R, N). Needs the clutch pressed.")
 
     def _pos(self, gear: int) -> QPointF:
         col, row = self.LAYOUT[gear]
@@ -159,7 +159,7 @@ class Shifter(QWidget):
         p.drawLine(QPointF(self._pos(-1).x(), mid_y), QPointF(self._pos(5).x(), mid_y))
         for g in (-1, 1, 3, 5):
             p.drawLine(self._pos(g), QPointF(self._pos(g).x(), mid_y))
-        for g in (2, 4):
+        for g in (2, 4, 6):
             p.drawLine(self._pos(g), QPointF(self._pos(g).x(), mid_y))
         f = QFont(self.font())
         f.setPixelSize(14)
@@ -251,7 +251,7 @@ class DriverPanel(QWidget):
         sl.addWidget(self.sound_type, 3, 0, 1, 2)
 
         help_lbl = QLabel(
-            "<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-5 R N gears · "
+            "<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-6 R N gears · "
             "K hold to crank · H handbrake · L lights · [ ] hand throttle ∓5% · G release it · "
             "M sound</small>"
         )

@@ -1,7 +1,7 @@
 # ECU simulator
 
 A simulated engine control unit for teaching and scan-tool testing. It models a ~2015 1.6 L DOHC
-port-injected petrol engine in a 5-speed car, and answers generic OBD-II (SAE J1979) requests over a
+port-injected petrol engine in a 6-speed car, and answers generic OBD-II (SAE J1979) requests over a
 real CAN bus, so any scan tool can read it like a car.
 
 ![ECU Simulator: a vacuum leak driving the fuel trims](docs/images/vacuum_leak_charts.png)
@@ -93,7 +93,7 @@ The icon is defined once in `ecusim/ui/icon.py` (a full design, plus a simplifie
 ```
 
 Drive it from the keyboard: **K** (hold) crank · **Space** clutch (quick in, slow out) ·
-**W/↑** gas · **S/↓** brake · **1–5 R N** gears (clutch pressed) · **H** handbrake · **L** lights.
+**W/↑** gas · **S/↓** brake · **1–6 R N** gears (clutch pressed) · **H** handbrake · **L** lights.
 Pedals can also be dragged with the mouse; right-click a pedal to hold it.
 
 **Faults** tab: about 50 faults in 9 groups (air, fuel, ignition, mechanical, cooling, exhaust, EVAP,

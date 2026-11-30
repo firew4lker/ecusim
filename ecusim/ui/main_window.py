@@ -49,7 +49,7 @@ RATES = {
     "clutch": (5.0, 0.8),  # quick to press, slow to release so a keyboard launch is possible
 }
 GEAR_KEYS = {
-    Qt.Key.Key_1: 1, Qt.Key.Key_2: 2, Qt.Key.Key_3: 3, Qt.Key.Key_4: 4, Qt.Key.Key_5: 5,
+    Qt.Key.Key_1: 1, Qt.Key.Key_2: 2, Qt.Key.Key_3: 3, Qt.Key.Key_4: 4, Qt.Key.Key_5: 5, Qt.Key.Key_6: 6,
     Qt.Key.Key_R: -1, Qt.Key.Key_N: 0, Qt.Key.Key_0: 0,
 }
 PEDAL_KEYS = {

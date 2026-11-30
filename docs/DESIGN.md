@@ -1,7 +1,7 @@
 # ECU Simulator — Design Specification
 
 **Status:** Draft v0.1 · 2026-11-26
-**Scope:** Cross-platform desktop application that simulates the engine control module (ECM) of a ~2015 1.6 L DOHC port-injected gasoline engine in a car with a 5-speed manual gearbox. It talks to external diagnostic equipment over a USB-CAN adapter using **generic OBD-II on CAN (SAE J1979 / ISO 15765-4)**.
+**Scope:** Cross-platform desktop application that simulates the engine control module (ECM) of a ~2015 1.6 L DOHC port-injected gasoline engine in a car with a 6-speed manual gearbox. It talks to external diagnostic equipment over a USB-CAN adapter using **generic OBD-II on CAN (SAE J1979 / ISO 15765-4)**.
 
 ---
 
@@ -76,13 +76,13 @@
 | Drag | Cd 0.32, frontal area 2.10 m² |
 | Rolling resistance | Crr 0.012 |
 | Tyres | 195/55 R16, rolling radius 0.305 m |
-| Gear ratios | 1st 3.55 · 2nd 1.90 · 3rd 1.28 · 4th 0.95 · 5th 0.76 · R 3.50 |
+| Gear ratios | 1st 3.55 · 2nd 1.90 · 3rd 1.28 · 4th 0.95 · 5th 0.76 · 6th 0.64 (overdrive) · R 3.50 |
 | Final drive | 4.06 |
 | Clutch | Friction model with bite point at ~35–55% pedal travel. The engine can stall. |
 | Brakes | Max deceleration ≈ 9 m/s², plus a handbrake |
 | Road | Adjustable grade (−10% to +10%) |
 
-Sanity check: 5th gear at 100 km/h is about 2700 rpm. The drag-limited top speed is about 195–200 km/h, reached in 5th gear at ~5400 rpm.
+Sanity check: at 100 km/h 5th gear is about 2700 rpm and 6th about 2250 rpm. The drag-limited top speed is about 195–200 km/h, about the same in 5th (~5400 rpm) and 6th (~4500 rpm): 6th is an economy gear.
 
 ---
 
@@ -186,7 +186,7 @@ All values below are targets for the default calibration. Calibration tables liv
 |---|---|---|---|
 | Warm idle, 750 rpm | 30–34 kPa | 2.5–3.0 g/s | ~20–25% |
 | Cold fast idle, 1150 rpm, 15 °C | ~38 kPa | ~4.5 g/s | |
-| Cruise 100 km/h, 5th gear | ~55 kPa | ~12–15 g/s | |
+| Cruise 100 km/h, 5th gear | ~55 kPa | ~12–15 g/s | 6th: ~60 kPa |
 | WOT, 6000 rpm | baro − 3 kPa | ~85–95 g/s | ~95–100% |
 
 - **Baro:** user-set altitude gives baro (sea level = 101 kPa). The ECU learns baro from MAP at key-on and again at WOT.
@@ -698,7 +698,7 @@ One-click setups combining environment, faults and actions:
 │ DRIVER CONTROLS           │  Tabs: Live data │ Charts │ Faults │          │
 │  Key: OFF ACC ON (START)  │        Diagnostics │ Monitors │ Bus trace │    │
 │  Clutch ▮  Brake ▮  Gas ▮ │        Environment │ Vehicle info │ Settings │ │
-│  H-pattern shifter 1–5 R  │                                              │
+│  H-pattern shifter 1–6 R  │                                              │
 │  Handbrake · A/C · Lights │                                              │
 │  Heater · Demister        │                                              │
 └───────────────────────────┴──────────────────────────────────────────────┘
@@ -714,7 +714,7 @@ One-click setups combining environment, faults and actions:
 | ↑ / W | Accelerator, progressive ramp |
 | ↓ / S | Brake |
 | Space / C | Clutch |
-| 1–5, R, N | Gears (needs clutch) |
+| 1–6, R, N | Gears (needs clutch) |
 | K | Key: hold = start |
 | H | Handbrake |
 | A | A/C |

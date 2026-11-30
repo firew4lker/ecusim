@@ -1,7 +1,7 @@
 # ECU Simulator — User Guide
 
 The ECU Simulator behaves like the engine control unit of a petrol car: a 1.6 litre, 4-cylinder,
-16-valve engine with port fuel injection and a 5-speed manual gearbox, from around 2015. You drive the car on
+16-valve engine with port fuel injection and a 6-speed manual gearbox, from around 2015. You drive the car on
 screen, and any **generic OBD-II scan tool** plugged into a real CAN bus reads it exactly as it would read a car:
 live data, trouble codes, freeze frames, readiness monitors, Mode 06 test results and the VIN.
 
@@ -107,7 +107,7 @@ The coolant gauge behaves like a real one: the needle stays in the middle across
 | Brake | drag the red pedal | hold **S** or **↓** |
 | Clutch | drag the blue pedal | hold **Space** (it goes in quickly and comes out slowly, so you can pull away) |
 | **Hand throttle** | slider under the pedals: holds the gas at a set level | **[** and **]** move it in 5 % steps, **G** releases it |
-| Gears | click a position on the gear lever | **1**–**5**, **R**, **N** |
+| Gears | click a position on the gear lever | **1**–**6**, **R**, **N** |
 | Handbrake, lights, A/C | tick boxes | **H**, **L** |
 | **Engine sound** | *Engine sound* tick box, volume slider and sound type under *Switches* | **M** |
 
@@ -122,9 +122,11 @@ out (release Space). The clutch has a bite point, as in a real car, and you can 
 with no gas, or hold the brake, and the engine stops. Gear changes need the clutch pressed; otherwise the lever
 is refused and the cluster says "PRESS CLUTCH TO SHIFT".
 
-**Holding a steady speed.** Put the car in 4th or 5th and use the **hand throttle** instead of holding a key.
+**Holding a steady speed.** Put the car in 4th, 5th or 6th and use the **hand throttle** instead of holding a key.
 Several tests (catalyst, EVAP) need a steady cruise, and the hand throttle makes that easy. As a guide, about
-60 % holds 100 km/h in 5th and about 40 % holds 60 km/h in 4th on a flat road.
+60 % holds 100 km/h in 5th, about 63 % in 6th, and about 40 % holds 60 km/h in 4th on a flat road.
+6th is a tall economy gear: at 100 km/h the engine turns 2,250 rpm instead of 2,700 in 5th, so it works harder
+(higher MAP and load) for the same speed. Compare the two in live data.
 
 **Engine sound.** Tick **Engine sound** (or press **M**) to hear the engine: the starter, the fuel pump at key-on,
 every cylinder firing, the cooling fan. Faults are heard too: a misfire is a missing beat, knock a metallic
@@ -712,7 +714,7 @@ level, vehicle speed), injector and coil circuits, VVT and timing chain (P0011, 
 each code it stores.
 
 **Engine data:** 1,598 cc, 4 cylinders, 16 valves, intake cam phasing, 92 kW at 6,000 rpm, 158 Nm at
-4,000–4,500 rpm, idle 750 rpm warm, rev limit 6,700 rpm. 5-speed manual gearbox, 1,250 kg; 100 km/h in 5th is
-about 2,700 rpm.
+4,000–4,500 rpm, idle 750 rpm warm, rev limit 6,700 rpm. 6-speed manual gearbox, 1,250 kg; 100 km/h is about 2,700 rpm in 5th
+and 2,250 rpm in 6th.
 
 The technical design (how the engine, sensors and ECU are modelled) is described in [DESIGN.md](DESIGN.md).

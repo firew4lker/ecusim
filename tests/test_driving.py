@@ -136,3 +136,20 @@ def test_wot_zero_to_hundred():
     assert sim.plant.vehicle.kmh >= 100
     assert 9.0 <= elapsed <= 14.0
     assert any(r["pe"] == 1.0 for r in d.rec.rows)  # power enrichment at WOT
+
+
+def test_sixth_gear_is_an_overdrive():
+    """6-speed gearbox: 6th turns the engine ~16 % slower than 5th, so at the same speed the load is higher."""
+    from ecusim.plant.vehicle import GEAR_NAMES, GEAR_RATIOS, Vehicle
+
+    assert set(GEAR_RATIOS) == {-1, 0, 1, 2, 3, 4, 5, 6} and GEAR_NAMES[6] == "6"
+    v = Vehicle()
+    v.v = 100 / 3.6
+    rpm = {}
+    for g in (5, 6):
+        v.gear = g
+        rpm[g] = v.clutch_shaft_omega() * 60 / (2 * 3.141592653589793)
+    assert 2600 < rpm[5] < 2800 and 2150 < rpm[6] < 2350
+    assert v.shift(6, clutch_pedal=1.0) and v.gear == 6
+    v.shift(5, clutch_pedal=0.0)
+    assert v.gear == 6 and v.last_shift_refused  # no clutch, no shift

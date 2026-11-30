@@ -240,6 +240,15 @@ def test_charts_draw_fast_with_a_full_history(app, win):
     assert sorted(times)[2] < 0.1, times
 
 
+def test_shifter_has_six_gears(app, win):
+    sh = win.driver.shifter
+    assert set(sh.LAYOUT) == {-1, 0, 1, 2, 3, 4, 5, 6}
+    asked = []
+    sh.gear_requested.connect(asked.append)
+    QTest.mouseClick(sh, Qt.MouseButton.LeftButton, pos=sh._pos(6).toPoint())
+    assert asked == [6]
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731

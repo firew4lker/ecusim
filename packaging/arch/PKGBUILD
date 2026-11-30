@@ -6,7 +6,7 @@
 pkgname=ecusim
 pkgver=0.1.1
 pkgrel=1
-pkgdesc="Engine control unit simulator: 1.6 L petrol engine and 5-speed car, generic OBD-II over CAN, fault injection"
+pkgdesc="Engine control unit simulator: 1.6 L petrol engine and 6-speed car, generic OBD-II over CAN, fault injection"
 arch=('any')
 license=('GPL-3.0-or-later')
 depends=(
