@@ -155,3 +155,41 @@ def test_follows_a_real_simulation():
         out.append(syn.render(441, sim.snapshot()))
     x = np.concatenate(out)
     assert np.isfinite(x).all() and np.abs(x).max() > 0.01
+
+
+def events_and_audio(profile, rpm, misfire, seconds=4):
+    syn = EngineSound(SR, 1, profile)
+    out, ev = [], []
+    for b in range(seconds * 100):
+        out.append(syn.render(441, state(rpm, misfire=misfire)))
+        ev += [(b * 441 + i, c) for i, c, _, _ in syn.last_events]
+    return np.concatenate(out), [e for e in ev if e[0] > SR]
+
+
+@pytest.mark.parametrize("profile", list(PROFILES))
+def test_dead_cylinder_leaves_a_clear_gap(profile):
+    """At the dead cylinder's firing the sound must drop clearly (not be filled by ringing, puffs or noise)."""
+    x, ev = events_and_audio(profile, 750.0, (0, 0, 1.0, 0))
+    env = np.convolve(np.abs(x), np.ones(SR // 400) / (SR // 400), "same")
+    level = {c: [] for c in range(4)}
+    for (i, c), (i2, _) in zip(ev, ev[1:]):
+        level[c].append(env[i:i2].mean())
+    dead = np.mean(level[2])
+    others = np.mean([np.mean(level[c]) for c in (0, 1, 3)])
+    assert 20 * np.log10(dead / others) < -8.0
+
+
+def test_crank_stumbles_after_a_missing_firing():
+    """No power stroke: the crank slows and the next firing comes late, a lot at idle, little at speed."""
+    def stretch(rpm):
+        _, ev = events_and_audio("stock", rpm, (0, 0, 1.0, 0), seconds=3)
+        gaps = {c: [] for c in range(4)}
+        for (i, c), (i2, _) in zip(ev, ev[1:]):
+            gaps[c].append(i2 - i)
+        return np.mean(gaps[2]) / np.mean([np.mean(gaps[c]) for c in (0, 1, 3)]) - 1.0
+
+    assert 0.07 < stretch(750.0) < 0.16
+    assert stretch(3000.0) < 0.03
+    _, ev = events_and_audio("stock", 750.0, (0, 0, 0, 0), seconds=2)
+    gaps = np.diff([i for i, _ in ev])
+    assert gaps.std() / gaps.mean() < 0.01  # a healthy engine fires evenly

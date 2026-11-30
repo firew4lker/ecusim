@@ -29,10 +29,10 @@ FIRING_ORDER = (0, 2, 3, 1)  # cylinders 1-3-4-2
 PROFILES = {
     # silencer: low pass at muffler_hz with a chamber resonance; quieter, rounder intake roar
     "stock": {"muffler_hz": 380.0, "chamber_hz": 105.0, "crack": 0.6, "roar": (120.0, 1100.0, 0.5), "gain": 0.85,
-              "mech": 1.0},
+              "mech": 0.6, "ring": 0.4},
     # straight pipe: no silencer, bright combustion crack, full intake roar
     "sport": {"muffler_hz": None, "chamber_hz": None, "crack": 1.0, "roar": (250.0, 3000.0, 1.0), "gain": 1.0,
-              "mech": 0.0},
+              "mech": 0.0, "ring": 1.0},
 }
 PROFILE_NAMES = {"stock": "Stock (silencer)", "sport": "Sport (straight pipe)"}
 _TWO_PI = 2.0 * math.pi
@@ -80,9 +80,11 @@ class EngineSound:
         self.rng = np.random.default_rng(seed)
         r = self.rng
         n_ir = int(0.09 * sr)
-        # Exhaust "body": the pipe and silencer resonances a pressure pulse rings
-        self.ir_body = _damped(sr, n_ir, [(68, 0.040, 0.45), (135, 0.030, 0.55), (240, 0.022, 0.6),
-                                          (410, 0.007, 0.55), (720, 0.004, 0.45), (1250, 0.0025, 0.35),
+        # Exhaust "body": the pipe resonances a pressure pulse rings. A silencer damps them ("ring" < 1), so each
+        # beat dies away before the next and a missing one leaves a real gap.
+        rg = prof["ring"]
+        self.ir_body = _damped(sr, n_ir, [(68, 0.040 * rg, 0.45), (135, 0.030 * rg, 0.55), (240, 0.022 * rg, 0.6),
+                                          (410, 0.007 * rg, 0.55), (720, 0.004, 0.45), (1250, 0.0025, 0.35),
                                           (2100, 0.0015, 0.25)])
         self.ir_body /= np.abs(self.ir_body).max()
         # Combustion "crack": a short bright burst, louder and sharper with load. The same waveform every firing
@@ -107,12 +109,16 @@ class EngineSound:
         self.ir_tick = _shaped_noise(r, n_short, sr, 1800, 7000) * np.exp(-ts / 0.0012)
         self.ir_tick /= np.abs(self.ir_tick).max()
         self._tail = np.zeros(n_ir)  # overlap from events that ring past the block
-        self._phase = 0.0  # firing slots since start (4 per cycle, 2 per revolution)
+        self._phase = 0.0  # fraction of the current firing slot (4 slots per cycle, 2 per revolution)
+        self._rate = 1.0  # crank speed in this slot relative to the mean: < 1 after a cylinder failed to fire
+        self.last_events: list = []
         self._rpm = 0.0
         self._slot = 0
         self._starter_ph = 0.0
         self._pump_ph = 0.0
         self._cam_ph = 0.0
+        self._pulse = 0.0  # intake pulsation envelope carried between blocks
+        self._amp_avg = 0.0
         self._sm: dict[str, float] = {}  # smoothed levels
 
     # ------------------------------------------------------------------ helpers
@@ -139,19 +145,37 @@ class EngineSound:
         load = min(1.3, max(0.0, float(s.get("calc_load_pct", 0.0)) / 100.0))
         level = (max(rpm1, 1.0) / 800.0) ** 0.9  # exhaust sound power grows with gas flow
 
-        # ---- firing events, sample-accurate
-        ph = self._phase + np.cumsum(rpm / 30.0 / sr)  # 4-cylinder four-stroke: rpm/30 firings per second
-        crossings = np.nonzero(np.diff(np.floor(np.concatenate(([self._phase], ph)))))[0]
-        self._phase = float(ph[-1]) % 1e6
+        # ---- firing events, sample-accurate. 4-cylinder four-stroke: rpm/30 firings per second. Without its power
+        # stroke the crank slows, so the firing after a missing one comes late: the uneven "putt-putt-putt — pah"
+        # of a misfiring engine. The effect is large at idle and fades with speed (more inertia per stroke).
+        inc = rpm / 30.0 / sr
         knock = float(s.get("knock_int", 0.0))
         exh_leak = float(s.get("exh_leak", 0.0))
-        env = np.zeros(n + 64)
-        for idx in crossings:
+        strengths = [float(s.get(f"cyl_strength_{i + 1}", 0.0)) for i in range(4)]
+        mean_strength = max(sum(strengths) / 4.0, 1e-6)
+        stumble = min(0.15, 0.10 * (750.0 / max(rpm1, 300.0)) ** 1.5)
+        events = []
+        i0 = 0
+        while i0 < n:
+            cum = self._phase + np.cumsum(inc[i0:] * self._rate)
+            j = int(np.searchsorted(cum, 1.0))
+            if j >= len(cum):
+                self._phase = float(cum[-1]) if len(cum) else self._phase
+                break
+            idx = i0 + j
+            self._phase = float(cum[j]) - 1.0
             cyl = FIRING_ORDER[self._slot % 4]
             self._slot += 1
-            strength = float(s.get(f"cyl_strength_{cyl + 1}", 0.0))
+            strength = strengths[cyl]
             misfire = float(s.get(f"cyl_misfire_{cyl + 1}", 0.0))
             fired = strength > 0.01 and self.rng.random() >= misfire
+            missing = 1.0 if not fired else max(0.0, 1.0 - strength / mean_strength)
+            self._rate = 1.0 - stumble * missing if rpm[idx] > 200.0 else 1.0
+            events.append((idx, cyl, strength, fired))
+            i0 = idx + 1
+        self.last_events = events  # (sample, cylinder, strength, fired) of this block, for analysis and tests
+        fired_amps: list[tuple[int, float]] = []
+        for idx, cyl, strength, fired in events:
             seg = out[idx: idx + len(self.ir_body)]
             m = len(seg)
             if fired:
@@ -160,7 +184,7 @@ class EngineSound:
                 mix = 0.15 * self.rng.random()
                 crack = (1.0 - mix) * self.ir_crack[:m] + mix * self.ir_crack2[:m]
                 seg += self._gain * a * (self.ir_body[:m] + bright * 0.5 * crack)
-                env[idx] += a
+                fired_amps.append((idx, a))
                 if knock > 0.05 and self.rng.random() < min(1.0, knock / 2.5):
                     k = min(len(self.ir_ping), m)
                     seg[:k] += 0.5 * a * min(1.0, knock / 3.0) * self.ir_ping[:k]
@@ -168,19 +192,25 @@ class EngineSound:
                     k = min(len(self.ir_tick), m)
                     seg[:k] += a * min(1.0, exh_leak * 6.0) * 1.8 * self.ir_tick[:k]
             elif rpm[idx] > 30.0:  # rotating but not burning: compression / pumping puff
-                seg += self._gain * 0.07 * level * self.ir_puff[:m]
+                seg += self._gain * 0.035 * level * self.ir_puff[:m]
 
         block, self._tail = out[:n], out[n:].copy()
+
+        # Intake pulsation: each firing's intake stroke gives a burst (~12 ms) relative to the recent mean firing,
+        # carried across blocks. A missing firing leaves a quiet gap in the roar too.
+        decay = np.exp(-np.arange(n) / (0.012 * sr))
+        pulse = self._pulse * decay
+        for idx, a in fired_amps:
+            self._amp_avg += 0.1 * (a - self._amp_avg)
+            pulse[idx:] += a / max(self._amp_avg, 1e-6) * decay[: n - idx]
+        self._pulse = float(pulse[-1]) * math.exp(-1.0 / (0.012 * sr))
 
         # ---- intake and mechanical roar, pulsing with the firings
         flow = max(0.0, float(s.get("maf_true_gps", s.get("maf_gps", 0.0))))
         turning = rpm1 > 30.0
         r0, r1 = self._smooth("roar", (0.004 * flow + 0.00002 * rpm1) if turning else 0.0, n, 0.08)
         if r1 > 1e-5 or r0 > 1e-5:
-            k = np.exp(-np.arange(64) / (0.004 * sr))
-            pulse = np.convolve(env, k)[:n]
-            pulse = pulse / (pulse.max() + 1e-9)
-            amp = np.linspace(r0, r1, n) * (0.55 + 0.45 * pulse)
+            amp = np.linspace(r0, r1, n) * (0.15 + 0.85 * np.minimum(pulse, 1.5))
             lo, hi, g = self._roar_band
             block += g * amp * self._noise(n, lo, hi, 0.2)
 

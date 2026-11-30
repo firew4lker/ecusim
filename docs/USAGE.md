@@ -627,7 +627,7 @@ cylinder in the simulation is also heard, at the same moment.
 | Do this | What students hear | Then confirm with |
 |---|---|---|
 | Idle a healthy engine; blip the gas | An even beat; a smooth rise and fall in pitch | Live data: RPM steady |
-| Faults → **Ignition coil failed**, cylinder 3 | A regular stumble: one beat in four missing, the idle "chuffs" and shakes | Mode 06 misfire counts: only cylinder 3; P0303, P0353 |
+| Faults → **Ignition coil failed**, cylinder 3 | A regular stumble, "putt-putt-putt — pah": one beat in four missing and the next one late, because the crank slows without that power stroke | Mode 06 misfire counts: only cylinder 3; P0303, P0353 |
 | Faults → **Random misfire** | Occasional single missing beats, never in the same place | Misfires spread over all cylinders; P0300 |
 | Faults → **Worn spark plug**, cylinder 2; idle, then 3rd gear at full throttle | Smooth at idle, stumbling under load | Misfires appear only under load |
 | Faults → **Low-octane fuel**; 3rd gear, full throttle from 1,500 rpm | A metallic rattle ("pinking") on top of the engine note, which fades as the ECU retards the spark | Live data: knock retard rises |
@@ -645,7 +645,8 @@ cylinder in the simulation is also heard, at the same moment.
 **Answers (for the teacher):**
 1. It still pumps air: the piston compresses and expels the charge, a soft puff instead of a bang.
 2. A failed coil kills the same cylinder every cycle, every fourth beat. A random misfire picks a different
-   cylinder each time.
+   cylinder each time. (The beat after a missing one also comes a little late: without that power stroke the
+   crankshaft slows down. The ECU's misfire monitor measures exactly this speed dip on the crank sensor.)
 3. The knock control retards the spark until the knocking stops (knock retard in live data).
 4. At idle the manifold vacuum is high and the leak is a large share of the engine's air; with more throttle
    the vacuum drops and the leak flow becomes small compared with the air through the throttle.

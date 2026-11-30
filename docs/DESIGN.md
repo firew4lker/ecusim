@@ -759,6 +759,11 @@ Synthesized from the simulation, not played from recordings, so that what happen
   damped pipe resonances (68 Hz – 2.1 kHz) plus a short bright burst that grows with load; the same waveform
   every time, so the upper harmonics slide with rpm as in a real recording. A cylinder that does not burn
   (misfire, fuel cut, cranking) gives a soft pumping puff. Level ∝ (rpm/800)^0.9 × strength.
+- **Misfire cues**, as in a real engine: without its power stroke the crank slows, so the interval after a
+  missing firing is stretched (10 % × (750/rpm)^1.5, at most 15 %, scaled by how much torque is missing): the
+  uneven "putt-putt-putt — pah". The intake roar pulses with each firing (12 ms bursts), so a missing firing
+  silences it too. Measured at the firing times with a dead cylinder at idle: its slot is 10.6 dB quieter
+  (stock) / 9.7 dB (sport) and its interval 11 % longer; at 2000 rpm 7 dB and 2.4 %.
 - **Layers:** intake/mechanical roar with air flow, pulsing with the firings; knock ping (~6.7 kHz, the bore's
   first circumferential mode) on knocking firings, probability from the plant's knock intensity; exhaust-leak
   tick per firing; vacuum-leak hiss ∝ √(leak flow); starter whine (~11× crank speed) and gear noise; fuel-pump
@@ -769,10 +774,10 @@ Synthesized from the simulation, not played from recordings, so that what happen
 - **Sound types** (`PROFILES`): *stock* passes everything leaving the tailpipe (exhaust body, combustion burst,
   pumping puffs) through a silencer: 4th-order low pass at 380 Hz with a chamber resonance at 105 Hz; intake
   roar 120 Hz–1.1 kHz; plus a quiet mechanical layer (valve clicks at 8 per camshaft revolution, injector and
-  belt noise, 1.5–6.5 kHz) that carries the top end, as when standing next to a car. *Sport* is a straight
+  belt noise, 1.5–6.5 kHz) that carries the top end, as when standing next to a car. The silencer also damps
+  the pipe resonances (ring × 0.4), so each beat dies away before the next and a missing one leaves a gap. *Sport* is a straight
   pipe (no silencer, brighter burst, roar to 3 kHz, no mechanical layer). Knock (engine block) and an exhaust
-  leak before the catalyst are never muffled. A dead cylinder is still obvious through the silencer: the
-  loudness pulses once per engine cycle (dead vs healthy: +33 dB stock, +21 dB sport at the cycle rate).
+  leak before the catalyst are never muffled.
 - **UI:** *Engine sound (M)*, volume and sound type under *Switches*, saved in `config.json`; silent while paused.
 
 ## 10. Persistence
