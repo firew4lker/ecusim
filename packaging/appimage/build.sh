@@ -10,6 +10,7 @@
 #
 # Needs: podman (or docker), curl. Downloads the ubuntu:22.04 image, Ubuntu packages and Python wheels into
 # the container, and the AppImage runtime (github.com/AppImage/type2-runtime) once into build/appimage/.
+#   UBUNTU_MIRROR=http://de.archive.ubuntu.com/ubuntu/ packaging/appimage/build.sh   # if archive.ubuntu.com is down
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -37,7 +38,7 @@ echo "AppImage runtime sha256: $(sha256sum "$work/runtime-x86_64" | cut -d' ' -f
 
 # 2. Build the app (one folder) and the SquashFS image inside the container. It runs as the container's root
 #    (with rootless podman that is your own user on the host, so build/ stays yours).
-"$ENGINE" run --rm -e HOME=/tmp/home -e VERSION="$version" \
+"$ENGINE" run --rm -e HOME=/tmp/home -e VERSION="$version" -e UBUNTU_MIRROR="${UBUNTU_MIRROR:-}" \
     -v "$root:/src:ro" -v "$work:/work" "$IMAGE" bash /src/packaging/appimage/in_container.sh
 
 # 3. Runtime + SquashFS = AppImage

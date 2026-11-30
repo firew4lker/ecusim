@@ -9,6 +9,12 @@ if [ "$(id -u)" != 0 ]; then  # apt needs the container's root
     exit 1
 fi
 
+# UBUNTU_MIRROR (e.g. http://de.archive.ubuntu.com/ubuntu/) replaces archive/security.ubuntu.com when they are
+# unreachable; the timeouts make a dead mirror fail in seconds instead of hanging
+if [ -n "${UBUNTU_MIRROR:-}" ]; then
+    sed -i -E "s#http://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR%/}/#g" /etc/apt/sources.list
+fi
+printf 'Acquire::http::Timeout "20";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/99timeouts
 apt-get update -qq
 # PyInstaller's needs, the X11/XCB, D-Bus and audio libraries Qt loads at run time (bundled into the AppImage),
 # fontconfig/freetype only for building (the host's are used at run time), and squashfs-tools for the image
