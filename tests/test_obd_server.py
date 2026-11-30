@@ -20,6 +20,8 @@ def base_snapshot(**over):
         "obd_standard": 6, "run_time": 300.0, "dist_mil": 0, "dist_clear": 0, "time_mil": 0, "time_clear": 0,
         "warmups": 0, "purge": 0.0, "fuel_level": 60.0, "evap_pa": -125.0, "baro": 101.0, "cat_temp": 450.0,
         "vbatt": 14.3, "ambient": 15.0, "oil": 95.0, "fuel_rate": 0.85,
+        "drv_torque_pct": 30.0, "act_torque_pct": 25.0, "ref_torque_nm": 158.0, "fric_torque_pct": 8.0,
+        "aux_io": (0x02, 0x02), "gear": 3, "gear_ratio": 1.556,
     }
     d.update(over)
     return d
@@ -73,12 +75,12 @@ def test_roundtrip_values():
 
 
 def test_support_bitmaps():
-    sup = set(MODE01)
+    sup = set(MODE01) - {0xA4}  # what the ECM supports (the gear PID is the TCM's)
     bm = support_bitmap(sup, 0x00)
     assert decode_bitmap(bm, 0x00) == {p for p in sup if p <= 0x20} | {0x20}
-    assert active_support_pids(sup) == {0x00, 0x20, 0x40}
-    last = support_bitmap(sup, 0x40)
-    assert not (int.from_bytes(last, "big") & 1)  # nothing beyond 0x60
+    assert active_support_pids(sup) == {0x00, 0x20, 0x40, 0x60, 0x80}
+    last = support_bitmap(sup, 0x80)
+    assert not (int.from_bytes(last, "big") & 1)  # nothing beyond 0xA0
 
 
 # ---------------------------------------------------------------- request rules
@@ -166,6 +168,7 @@ def test_diag_snapshot_from_running_sim():
     s = ObdServer(lambda: d)
     rpm = MODE01[0x0C].decode(s.handle(b"\x01\x0c", True)[2:4])
     assert 900 < rpm < 1500
-    for pid in sorted(MODE01):
+    for pid in sorted(set(MODE01) - {0xA4}):
         resp = s.handle(bytes([0x01, pid]), False)
         assert resp[:2] == bytes([0x41, pid]) and len(resp) == 2 + MODE01[pid].length
+    assert s.handle(b"\x01\xa4", False) == b"\x7f\x01\x12"  # the gear is the TCM's, not the ECM's

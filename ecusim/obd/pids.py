@@ -124,6 +124,18 @@ _DEFS: list[Pid] = [
     Pid(0x51, "Fuel type", "", 1, lambda d: b"\x01", lambda b: b[0]),
     Pid(0x5C, "Engine oil temperature", "°C", 1, lambda d: temp8(d["oil"]), lambda b: b[0] - 40),
     Pid(0x5E, "Engine fuel rate", "L/h", 2, lambda d: u16(d["fuel_rate"] * 20.0), lambda b: _w(b) / 20),
+    # Torque and transmission (DESIGN §15.5, §15.7)
+    Pid(0x61, "Driver's demand engine torque", "%", 1, lambda d: bytes([u8(d["drv_torque_pct"] + 125.0)]),
+        lambda b: b[0] - 125),
+    Pid(0x62, "Actual engine torque", "%", 1, lambda d: bytes([u8(d["act_torque_pct"] + 125.0)]),
+        lambda b: b[0] - 125),
+    Pid(0x63, "Engine reference torque", "Nm", 2, lambda d: u16(d["ref_torque_nm"]), lambda b: _w(b)),
+    Pid(0x65, "Auxiliary input / output status", "", 2, lambda d: bytes(d["aux_io"]), lambda b: (b[0], b[1])),
+    Pid(0x8E, "Engine friction torque", "%", 1, lambda d: bytes([u8(d["fric_torque_pct"] + 125.0)]),
+        lambda b: b[0] - 125),
+    Pid(0xA4, "Transmission actual gear", "gear,ratio", 4,
+        lambda d: bytes([0x02, (d["gear"] & 0x0F) << 4]) + u16(d["gear_ratio"] * 1000.0),
+        lambda b: (b[1] >> 4, _w(b[2:4]) / 1000)),
 ]
 
 MODE01: dict[int, Pid] = {p.pid: p for p in _DEFS}

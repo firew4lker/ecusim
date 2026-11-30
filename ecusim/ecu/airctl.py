@@ -90,6 +90,7 @@ class AirControl:
         vss: float,
         clutch_sw: bool = False,
         fuel_cut: bool = False,
+        drive: bool = False,
     ) -> float:
         if mode == "crank":
             self.idle_active = False
@@ -115,7 +116,7 @@ class AirControl:
         # run the engine away.
         overspeed = min(3.0, max(1.0, (rpm - 150.0) / target) ** cal.DECEL_AIR_EXP) if (fuel_cut or self.dashpot > 0.5) else 1.0
         ff = cal.IDLE_FF_GPS(ect) * (target / base) * overspeed + cat_heat * cal.CAT_HEAT_AIR_GPS
-        ff += (cal.AC_AIR_GPS if ac else 0.0) + self.dashpot
+        ff += (cal.AC_AIR_GPS if ac else 0.0) + self.dashpot + (cal.DRIVE_AIR_GPS if drive else 0.0)
 
         # Idle governor whenever the pedal is up and the engine is (nearly) decoupled or about to stall
         self.idle_active = not pedal_on and (vss < 3.0 or clutch_sw or rpm < target + 200.0)

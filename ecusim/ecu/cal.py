@@ -25,6 +25,14 @@ RESIDUAL_P0_KPA = 6.0  # cylinder-filling offset (residual gas / backflow)
 # rev an unloaded engine (neutral, clutch down) to the limiter. 100 % pedal is full load at every speed.
 PEDAL_LOAD_GAMMA = Table1D([1000, 5000, 6500], [1.0, 2.0, 2.4])
 WOT_MAP_FRACTION = 0.97  # manifold pressure at full load, fraction of baro (air filter loss)
+# Torque PIDs 61/62/63/8E (DESIGN §15.5)
+REF_TORQUE_NM = 158.0  # engine reference torque (peak)
+IND_TORQUE_FULL_NM = 178.0  # indicated torque at full cylinder charge and best spark
+
+# Automatic gearbox (DESIGN §15.5)
+DRIVE_AIR_GPS = 1.0  # idle air for the torque converter's load in D / R
+SHIFT_RETARD_MAX_DEG = 25.0  # spark retard at full torque-reduction request
+
 PEDAL_FULL_OPEN_FROM = 0.9  # pedal fraction from which the blade is also driven towards fully open
 AFR_STOICH = 14.7
 

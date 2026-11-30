@@ -84,6 +84,7 @@ def capture(sim: Simulator, info: VehicleInfo) -> tuple[dict, dict]:
         "version": VERSION,
         "saved_at": time.time(),
         "ecu": sim.ecu.export_kam(),
+        "tcm": sim.tcm.dtc.export() if sim.tcm is not None else None,
         "vehicle": {"odometer_m": p.vehicle.odometer_m, "trip_m": p.vehicle.trip_m, "fuel_l": p.fuel_l},
         "thermal": {
             "ambient_c": sim.env.ambient_c,
@@ -96,6 +97,7 @@ def capture(sim: Simulator, info: VehicleInfo) -> tuple[dict, dict]:
     nvm = {
         "version": VERSION,
         "permanent": sim.ecu.diag.dtc.permanent,
+        "tcm_permanent": sim.tcm.dtc.permanent if sim.tcm is not None else [],
         "vehicle_info": {"vin": info.vin, "calid": info.calid, "ecu_name": info.ecu_name, "region": info.region},
     }
     return kam, nvm
@@ -135,11 +137,11 @@ class StateStore:
 
     @staticmethod
     def build_sim(kam: dict | None, nvm: dict | None, ambient_c: float | None = None,
-                  now: float | None = None) -> Simulator:
+                  now: float | None = None, gearbox: str = "manual") -> Simulator:
         """New simulator restored from KAM/NVM, with the engine soaked for the real time elapsed."""
         th = (kam or {}).get("thermal", {})
         amb = ambient_c if ambient_c is not None else float(th.get("ambient_c", 15.0))
-        sim = Simulator(ambient_c=amb, baro_kpa=float(th.get("baro_kpa", 101.3)))
+        sim = Simulator(ambient_c=amb, baro_kpa=float(th.get("baro_kpa", 101.3)), gearbox=gearbox)
         if kam:
             elapsed = (now or time.time()) - float(kam.get("saved_at", 0.0))
             coolant = soaked(float(th.get("coolant_c", amb)), amb, elapsed, COOLANT_SOAK_TAU_S)
@@ -156,6 +158,14 @@ class StateStore:
             sim.plant.vehicle.trip_m = float(veh.get("trip_m", 0.0))
             sim.plant.fuel_l = float(veh.get("fuel_l", sim.plant.fuel_l))
             sim.ecu.import_kam(kam.get("ecu", {}))
+            if sim.tcm is not None and kam.get("tcm"):
+                sim.tcm.dtc.load(kam["tcm"])
+        if nvm and sim.tcm is not None:
+            from .ecu.diag.dtc import DtcRecord
+
+            tdtc = sim.tcm.dtc
+            for code in nvm.get("tcm_permanent", []):
+                tdtc.records.setdefault(code, DtcRecord(code)).permanent = True
         if nvm:
             dtc = sim.ecu.diag.dtc
             for code in nvm.get("permanent", []):

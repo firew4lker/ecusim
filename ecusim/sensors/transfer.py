@@ -107,5 +107,5 @@ def v_to_level(v: float) -> float:
 # Voltage an open circuit reads (pull-up -> 5 V, pull-down -> 0 V)
 OPEN_VOLTS = {
     "maf": 0.0, "map": 0.0, "ect": VREF, "iat": VREF, "tps_a": 0.0, "tps_b": 0.0, "app_d": 0.0, "app_e": 0.0,
-    "tank": VREF, "fuel_level": VREF, "nb": 0.45,
+    "tank": VREF, "fuel_level": VREF, "nb": 0.45, "tft": VREF,
 }

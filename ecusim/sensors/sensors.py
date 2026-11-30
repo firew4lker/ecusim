@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import random
 
-from ..core.signals import Actuators, DriverInputs, Readings
+from ..core.signals import Actuators, DriverInputs, Readings, TcmReadings
 from ..core.tables import clamp, lowpass_alpha
 from ..plant import Plant
 from . import transfer as tf
@@ -46,7 +46,7 @@ def poisson(rng: random.Random, lam: float) -> int:
 
 # Channels that accept faults, for the fault catalogue
 SENSOR_CHANNELS = ("maf", "map", "iat", "ect", "tps_a", "tps_b", "app_d", "app_e", "wb", "nb", "knock", "ckp",
-                   "cmp", "tank", "fuel_level", "vss")
+                   "cmp", "tank", "fuel_level", "vss", "tss", "oss", "tft", "range")
 
 
 class Sensors:
@@ -69,6 +69,9 @@ class Sensors:
         self._ect = 15.0
         self._iat = 15.0
         self._oil = 15.0
+        self.tcm = TcmReadings()
+        self.solenoid_failed = [False] * 4  # shift solenoid circuits A-D (set by the fault manager)
+        self._tft: float | None = None
 
     # ------------------------------------------------------------------ fault helpers
     def _sig(self, name: str, value: float, dt: float) -> float:
@@ -210,6 +213,7 @@ class Sensors:
         r.tank_pa = tf.v_to_tank(r.tank_v)
         r.brake_switch = drv.brake > 0.02
         r.clutch_switch = drv.clutch > 0.8
+        r.neutral_switch = plant.vehicle.auto is None and plant.vehicle.gear == 0
 
         # Knock sensor: mechanical background noise plus knock energy
         r.knock_ok = "knock" not in self.faults
@@ -229,3 +233,30 @@ class Sensors:
         if not ckp_bad:
             r.misfire_counts = [c + poisson(self.rng, mis[i] * events) for i, c in enumerate(r.misfire_counts)]
         return r
+
+    def update_tcm(self, dt: float, plant: Plant, drv: DriverInputs) -> TcmReadings:
+        """The transmission control module's own sensors (automatic gearbox only)."""
+        g = self.rng.gauss
+        tr = self.tcm
+        box = plant.vehicle.auto
+        if box is None:
+            return tr
+        # Hall-effect speed sensors: a missing signal reads 0 rpm
+        for name, true_rpm in (("tss", box.turbine_rpm), ("oss", box.output_rpm(plant.vehicle))):
+            f = self.faults.get(name)
+            ok = f is None or f.mode not in (OPEN, SHORT_GND, SHORT_V)
+            v = self._sig(name, abs(true_rpm) * (1.0 + g(0.0, 0.002)), dt) if ok else 0.0
+            setattr(tr, f"{name}_rpm", max(0.0, v))
+            setattr(tr, f"{name}_ok", ok)
+        # Fluid temperature: NTC in the valve body, slow (starts at the fluid's temperature, like the other NTCs)
+        if self._tft is None:
+            self._tft = box.tft_c
+        self._tft += (box.tft_c - self._tft) * lowpass_alpha(dt, 8.0)
+        tr.tft_v = self._wire("tft", tf.ntc_to_v(self._sig("tft", self._tft, dt)))
+        tr.tft_c = tf.v_to_ntc(tr.tft_v)
+        # Range switch: a contact code per position; an open circuit gives an invalid code
+        f = self.faults.get("range")
+        tr.range = "?" if f is not None and f.mode in (OPEN, SHORT_GND, SHORT_V) else drv.selector
+        tr.solenoid_ok = [not x for x in self.solenoid_failed]
+        tr.brake_switch = drv.brake > 0.02
+        return tr

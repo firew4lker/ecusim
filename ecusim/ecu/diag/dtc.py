@@ -96,6 +96,22 @@ class DtcManager:
         if changed:
             self.version += 1
 
+    def follow_request(self, code: str, active: bool) -> None:
+        """A code that mirrors another module's MIL request (P0700: TCM requested MIL). It is confirmed and
+        lights the MIL at once while the request stands, and goes out with it (kept as history)."""
+        r = self.records.get(code)
+        if active:
+            if r is None:
+                r = self.records[code] = DtcRecord(code)
+            if not (r.confirmed and r.mil and r.pending):
+                r.pending = r.confirmed = r.mil = True
+                r.failed_this_trip = True
+                self.version += 1
+        elif r is not None and (r.mil or r.pending):
+            r.mil = r.pending = False
+            r.failed_this_trip = False
+            self.version += 1
+
     # ------------------------------------------------------------------ cycle events
     def end_trip(self) -> None:
         for code in list(self.records):

@@ -39,8 +39,8 @@ def pump(seconds: float) -> None:
 class Session:
     """A fresh controller + window for one scenario."""
 
-    def __init__(self, ambient: float = 20.0):
-        self.ctl = SimController(ambient_c=ambient)
+    def __init__(self, ambient: float = 20.0, gearbox: str = "manual"):
+        self.ctl = SimController(ambient_c=ambient, gearbox=gearbox)
         self.win = MainWindow(self.ctl)
         self.win.resize(1400, 900)
         self.win.isActiveWindow = lambda: True
@@ -243,7 +243,28 @@ def main() -> int:
     s.ctl.elm.stop_all()
     s.close()
 
-    # 11. Environment tab
+    # 11. Automatic gearbox: pull away, shift up, lock-up at a cruise (scenario J)
+    s = Session(gearbox="automatic")
+
+    def auto_drive(sim, d):
+        warm(sim)
+        sim.start_engine()
+        d.wait(3)
+        d.ramp("brake", 0.5, 0.2)
+        sim.driver.selector = "D"
+        d.wait(1.5)
+        d.ramp("brake", 0.0, 0.3)
+        d.wait(4)  # creep
+        d.accelerate_until(0.45, kmh=70, timeout=40)
+        d.hold_speed(70.0, 25)
+
+    s.drive(auto_drive, record_every=0.1)
+    s.charts("Transmission speeds", "Converter", "Gear (automatic)", "Transmission fluid")
+    s.shot("automatic_charts.png")
+    s.shot("automatic_driver.png", s.win.driver)
+    s.close()
+
+    # 12. Environment tab
     s = Session()
     s.tab(s.win.env)
     s.shot("environment_tab.png")

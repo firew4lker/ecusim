@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ecusim.driving import standard_drive_cycle  # noqa: E402
+from ecusim.driving import automatic_drive_cycle, standard_drive_cycle  # noqa: E402
 from ecusim.faults.catalog import BY_KEY, FAULTS, SENSOR  # noqa: E402
 from ecusim.faults.manager import FaultSetting  # noqa: E402
 from ecusim.sim import Simulator  # noqa: E402
@@ -26,7 +26,8 @@ COLD = {"wb_heater", "nb_heater", "thermostat_open", "evap_leak", "gas_cap", "ve
 
 def run(key: str, mode: str):
     cold = key in COLD
-    sim = Simulator(ambient_c=20.0, seed=3)
+    auto = BY_KEY[key].needs == "automatic"
+    sim = Simulator(ambient_c=20.0, seed=3, gearbox="automatic" if auto else "manual")
     if not cold:
         sim.plant.set_warm()
         sim.sensors = type(sim.sensors)(sim.rng)
@@ -34,9 +35,12 @@ def run(key: str, mode: str):
     sim.run(0.1)
     started = sim.start_engine(max_crank_s=8.0) > 0
     if started:
-        standard_drive_cycle(sim, cruise_s=400.0 if cold else 150.0)
+        (automatic_drive_cycle if auto else standard_drive_cycle)(sim, cruise_s=400.0 if cold else 150.0)
     d = sim.ecu.diag
-    return key, mode, started, sorted(set(d.dtc.pending) | set(d.dtc.confirmed)), sim.ecu.limp
+    codes = sorted(set(d.dtc.pending) | set(d.dtc.confirmed))
+    if sim.tcm is not None:  # the TCM's own memory, as a scan tool reads it from the second module
+        codes += [f"TCM:{c}" for c in sorted(set(sim.tcm.dtc.pending) | set(sim.tcm.dtc.confirmed))]
+    return key, mode, started, codes, sim.ecu.limp or bool(sim.tcm and sim.tcm.limp)
 
 
 def main() -> int:

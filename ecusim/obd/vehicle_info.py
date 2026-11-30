@@ -102,3 +102,24 @@ class VehicleInfo:
         acr = self.ecu_acronym.encode("ascii")[:4].ljust(4, b"\x00")
         name = self.ecu_name.encode("ascii")[:15].ljust(15, b"\x00")
         return acr + b"-" + name
+
+
+def _tcm_calibration_crc() -> int:
+    from .. import tcm
+    from ..plant import automatic
+
+    parts = [f"{n}={getattr(m, n)!r}" for m in (tcm, automatic) for n in sorted(dir(m)) if n.isupper()]
+    return zlib.crc32("\n".join(parts).encode())
+
+
+@dataclass
+class TcmInfo(VehicleInfo):
+    """Mode 09 identity of the transmission control module."""
+
+    calid: str = "SIM6AT-T0102"
+    ecu_acronym: str = "TCM"
+    ecu_name: str = "TransmissionCtl"
+
+    @property
+    def cvn_bytes(self) -> bytes:
+        return _tcm_calibration_crc().to_bytes(4, "big")

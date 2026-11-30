@@ -1,7 +1,7 @@
 # ECU Simulator — User Guide
 
 The ECU Simulator behaves like the engine control unit of a petrol car: a 1.6 litre, 4-cylinder,
-16-valve engine with port fuel injection and a 6-speed manual gearbox, from around 2015. You drive the car on
+16-valve engine with port fuel injection and a 6-speed manual (or automatic) gearbox, from around 2015. You drive the car on
 screen, and any **generic OBD-II scan tool** plugged into a real CAN bus reads it exactly as it would read a car:
 live data, trouble codes, freeze frames, readiness monitors, Mode 06 test results and the VIN.
 
@@ -30,6 +30,7 @@ using the same strategies a real one uses. That makes it a safe, repeatable trai
    - [G. Readiness monitors and the emissions inspection](#g-readiness-monitors-and-the-emissions-inspection)
    - [H. The mystery car (assessment)](#h-the-mystery-car-assessment)
    - [I. Listening to the engine](#i-listening-to-the-engine)
+   - [J. The automatic gearbox: converter, lock-up and a slipping clutch](#j-the-automatic-gearbox-converter-lock-up-and-a-slipping-clutch)
 7. [Tips for the classroom](#7-tips-for-the-classroom)
 8. [Troubleshooting](#8-troubleshooting)
 9. [Reference](#9-reference)
@@ -136,6 +137,21 @@ car knock and an exhaust leak stand out more, as they do in real life: they do n
 The sound stops while the simulation is paused. It needs an audio output; on Arch Linux also the `qt6-multimedia`
 package. The choice and volume are remembered.
 
+**Automatic gearbox.** Instead of the manual, the car can have a **6-speed automatic** with a torque converter:
+*Vehicle info → Gearbox*, with the ignition **off**. The choice is remembered. The clutch pedal and the gear
+lever are then replaced by a selector:
+
+| Control | Mouse | Keyboard |
+|---|---|---|
+| Selector P R N D | the buttons under *Automatic gearbox* | **P**, **R**, **N**, **D** |
+| Manual mode (M) | **M**, then **−** / **+** | **+** / **−** (from D this switches to M), **1**–**6** in M |
+
+As in a real car: the engine only starts in **P** or **N**; leaving **P** needs the **brake** pressed (the cluster
+says "PRESS BRAKE TO SHIFT"); in **D** the car **creeps** at walking pace when you release the brake; flooring
+the pedal gives a **kickdown** (one to three gears down); at a steady cruise the **lock-up clutch** closes and
+the engine speed drops to match the gearbox exactly. The cluster shows the selector and gear: P, R, N, D3, M2.
+The automatic has its own control module, the **TCM**, which a scan tool sees as a second module (section 5).
+
 **Speeding up time.** A real warm-up takes 12–15 minutes at idle. **Environment → Time acceleration** runs the
 simulation up to 20× faster. A scan tool connected over CAN still sees correct, real-time responses.
 
@@ -162,7 +178,7 @@ scenarios. **Clear all faults** repairs the car.
 
 ![Faults tab](images/faults_tab.png)
 
-**Diagnostics.** What the ECU has stored. It shows the MIL state; the trouble codes as *pending* (Mode 07),
+**Diagnostics.** What the ECU has stored (with the automatic, choose the module: *ECM* or *TCM*). It shows the MIL state; the trouble codes as *pending* (Mode 07),
 *confirmed* (Mode 03) and *permanent* (Mode 0A); the freeze frame (Mode 02); and the Mode 06 test results. The
 counters are the ones the OBD standard defines: warm-ups, distance and time since codes were cleared, distance
 with the MIL on, trips and ignition cycles. Its buttons:
@@ -192,7 +208,14 @@ cleared, distance with the MIL on): those reset with *Diagnostics → Clear code
 
 **Vehicle info.** The VIN, calibration ID, CVN and ECU name reported to scan tools. **Fix check digit** corrects
 an invented VIN. *OBD standard* switches between EU (EOBD) and US (OBD-II) behaviour. In US mode, for example,
-the EVAP test also looks for very small leaks (P0456).
+the EVAP test also looks for very small leaks (P0456). **Gearbox** fits the 6-speed manual or the 6-speed
+automatic (ignition off).
+
+With the automatic, *Live data* also lists what the TCM sees (turbine and output speed, converter slip, lock-up
+command, fluid temperature, line pressure, torque-reduction request); *Charts* offers *Transmission speeds*,
+*Converter*, *Gear (automatic)* and *Transmission fluid*; the *Faults* tab's **Transmission** group (slipping
+clutch, converter clutch stuck, shift solenoid, low fluid, gearbox sensors) becomes available; and *Environment →
+Trailer* adds a towing load (a long climb with a trailer heats the gearbox oil).
 
 ---
 
@@ -251,6 +274,14 @@ The adapter answers like an ELM327 v1.5 (the version clones report). The car fol
 (11- or 29-bit, 500 or 250 kbit/s), so an app's protocol search finds what a real car of that type would have.
 *Reports itself as* changes the version string for apps that insist on v2.1. Apps that need an OBDLink/STN
 adapter or a brand's own protocols (FORScan, for example) will not work.
+
+### The automatic gearbox: two modules on the bus
+
+With the automatic fitted, the car has a second diagnostic module, the **TCM**, at its own CAN address
+(request 0x7E1, answer 0x7E9; 29-bit 0x18DA18F1 / 0x18DAF118). A generic request then gets **two answers**, one
+from the engine ECU (0x7E8) and one from the TCM (0x7E9), as on a real car: scan tools list two modules, each with
+its own codes, freeze frame and Mode 09 name ("TCM-TransmissionCtl"). The TCM reports the gear and its ratio
+(PID A4). The ELM327 emulation passes both answers on; `ATSH7E1` talks to the TCM alone.
 
 ### With a real scan tool
 
@@ -655,6 +686,50 @@ cylinder in the simulation is also heard, at the same moment.
 
 ---
 
+### J. The automatic gearbox: converter, lock-up and a slipping clutch
+
+**Goal:** understand what a torque converter does, see the lock-up clutch work, and diagnose a slipping clutch
+from the gearbox's own codes.
+
+**Set-up:** *Vehicle info → Gearbox: 6-speed automatic* (ignition off), start the engine, Charts: *Transmission
+speeds*, *Converter*, *Gear (automatic)*, *Transmission fluid*.
+
+**Steps:**
+1. **Stall test.** Brake fully, select **D**, floor the gas for **no more than 5 seconds**. The engine settles at
+   about **2,400 rpm** (the converter's stall speed) while the car stays still; the fluid temperature climbs fast.
+2. Release the gas, then the brake: the car **creeps**. Accelerate gently to 70 km/h and hold it. Watch the
+   *converter slip* (engine minus turbine speed): hundreds of rpm while pulling away, then it falls to **zero**
+   when the lock-up clutch closes. The engine speed drops by the same amount.
+3. **Kickdown:** floor the pedal at 70 km/h. The gearbox drops two or three gears and the lock-up opens.
+4. Faults → **Slipping clutch in a gear**, gear 3. Drive away again with moderate gas. The shift into 3rd takes
+   far longer and the engine **flares** (it races ahead of the road speed). The TCM stores **P0733**. Read the
+   codes with the scan tool: they come from the **TCM**, not the engine ECU.
+![Automatic: pulling away, shifting up and locking up](images/automatic_charts.png)
+
+5. After a second drive cycle the code is confirmed, the TCM asks for the MIL, and the engine ECU stores **P0700**
+   ("TCM requested MIL"): a generic scan tool that only reads the engine sees just P0700.
+
+**Questions:**
+1. Why does the engine not stall when you stop in D, while it would with a manual car in gear?
+2. What would a stall speed of 3,200 rpm suggest? And 1,600 rpm?
+3. Why does the lock-up clutch open for every gear change and for a kickdown?
+4. Why does a slipping clutch show up as a wrong *gear ratio*?
+5. A customer's car has P0700 only. What is the next step?
+
+**Answers (for the teacher):**
+1. The converter is a fluid coupling: it slips, so the engine idles against a stationary turbine (about 15 Nm
+   of load, which the idle control covers with extra air).
+2. Too high: slipping clutches (or a low fluid level). Too low: the engine is down on power (or the converter's
+   one-way clutch slips).
+3. Shifts and kickdowns need the converter's slip and torque multiplication; a locked converter would pass every
+   torque jolt straight to the wheels.
+4. The TCM measures input (turbine) and output speed. Their ratio must equal the gear's ratio; a slipping clutch
+   lets the input run faster.
+5. Read the TCM itself (on a scan tool: the transmission module, or the second answer to a generic request); P0700
+   only says that the TCM has a code.
+
+---
+
 ## 7. Tips for the classroom
 
 - **Repair the car between lessons:** *Faults → Clear all faults*, then *Diagnostics → Clear codes*. For a
@@ -699,7 +774,7 @@ cylinder in the simulation is also heard, at the same moment.
 
 | Mode | What it is |
 |---|---|
-| 01 | Live data: 42 PIDs, including fuel trims, both O2 sensors, catalyst temperature, readiness |
+| 01 | Live data: 47 PIDs, including fuel trims, both O2 sensors, catalyst temperature, readiness, engine torque (61/62/63/8E), gear selector status (65); the TCM: actual gear and ratio (A4) |
 | 02 | Freeze frame |
 | 03 / 07 / 0A | Confirmed / pending / permanent trouble codes |
 | 04 | Clear codes (refused while the engine is running, as many ECUs do) |
@@ -713,8 +788,14 @@ level, vehicle speed), injector and coil circuits, VVT and timing chain (P0011, 
 (P0128), idle speed (P0506/P0507) and system voltage (P0562/P0563). The Diagnostics tab shows a description for
 each code it stores.
 
+**Trouble codes the TCM can set (automatic):** range switch (P0705), fluid temperature sensor (P0711–P0713),
+input and output speed sensors (P0715, P0720), gear ratio (P0731–P0736, one per gear), converter clutch stuck
+off / on (P0741 / P0742), shift solenoids A–D (P0750, P0755, P0760, P0765) and fluid over temperature (P0218).
+Confirmed TCM codes make the engine ECU store **P0700** and light the MIL.
+
 **Engine data:** 1,598 cc, 4 cylinders, 16 valves, intake cam phasing, 92 kW at 6,000 rpm, 158 Nm at
 4,000–4,500 rpm, idle 750 rpm warm, rev limit 6,700 rpm. 6-speed manual gearbox, 1,250 kg; 100 km/h is about 2,700 rpm in 5th
-and 2,250 rpm in 6th.
+and 2,250 rpm in 6th. Automatic: 6 speeds (4.15 / 2.37 / 1.56 / 1.16 / 0.86 / 0.69, final drive 3.75), torque
+converter with lock-up, stall speed about 2,400 rpm.
 
 The technical design (how the engine, sensors and ECU are modelled) is described in [DESIGN.md](DESIGN.md).

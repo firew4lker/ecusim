@@ -27,7 +27,7 @@ from .driver import DriverPanel
 from ..persistence import read_config, write_config
 from ..sound.player import EngineSoundPlayer
 from .elm_panel import ElmPanel
-from .gauges import Cluster
+from .gauges import Cluster, gear_label
 from .panels import (
     CanPanel,
     ChartsPanel,
@@ -48,6 +48,7 @@ RATES = {
     "brake": (3.0, 4.0),
     "clutch": (5.0, 0.8),  # quick to press, slow to release so a keyboard launch is possible
 }
+AUTO_KEYS = {Qt.Key.Key_P: "P", Qt.Key.Key_R: "R", Qt.Key.Key_N: "N", Qt.Key.Key_D: "D"}
 GEAR_KEYS = {
     Qt.Key.Key_1: 1, Qt.Key.Key_2: 2, Qt.Key.Key_3: 3, Qt.Key.Key_4: 4, Qt.Key.Key_5: 5, Qt.Key.Key_6: 6,
     Qt.Key.Key_R: -1, Qt.Key.Key_N: 0, Qt.Key.Key_0: 0,
@@ -143,6 +144,10 @@ class MainWindow(QMainWindow):
         d.sound.toggled.connect(self._sound_toggled)
         if snd.get("enabled"):
             d.sound.setChecked(True)
+        # automatic gearbox: selector and manual mode
+        d.selector.selector_requested.connect(ctl.set_selector)
+        d.selector.tip_requested.connect(ctl.tip)
+        self._gearbox = ""
         self._pedal_widgets = {"pedal": d.gas, "brake": d.brake, "clutch": d.clutch}
         self._values = {"pedal": 0.0, "brake": 0.0, "clutch": 0.0}
         self._sent = dict(self._values)
@@ -200,7 +205,17 @@ class MainWindow(QMainWindow):
             return True
         if not press:
             return False
-        if k in GEAR_KEYS:
+        if self.ctl.gearbox == "automatic":
+            if k in AUTO_KEYS:
+                self.ctl.set_selector(AUTO_KEYS[k])
+                return True
+            if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
+                self.ctl.tip(+1 if k in (Qt.Key.Key_Plus, Qt.Key.Key_Equal) else -1)
+                return True
+            if k in GEAR_KEYS and GEAR_KEYS[k] > 0:
+                self.ctl.manual_gear(GEAR_KEYS[k])
+                return True
+        elif k in GEAR_KEYS:
             self._shift(GEAR_KEYS[k])
             return True
         if k == Qt.Key.Key_H:
@@ -252,9 +267,16 @@ class MainWindow(QMainWindow):
         self.cluster.update_from(s, int(s["mil"]), ecu_mode)
         self.cluster.tick()
         sh = self.driver.shifter
-        sh.gear = int(s["gear"])
-        sh.refused = time.monotonic() < self._refused_until
-        sh.update()
+        if self._gearbox != self.ctl.gearbox:
+            self._gearbox = self.ctl.gearbox
+            self.driver.set_gearbox(self._gearbox)
+        if s.get("automatic"):
+            sel = "PRNDM"[int(s.get("selector", 0)) % 5]
+            self.driver.selector.show_state(sel, gear_label(s), bool(s.get("selector_refused")))
+        else:
+            sh.gear = int(s["gear"])
+            sh.refused = time.monotonic() < self._refused_until
+            sh.update()
         if self._key != "start":
             key_now = {0: "off", 1: "acc", 2: "on", 3: "start"}[int(s["key"])]
             if key_now != self._key and key_now != "start":

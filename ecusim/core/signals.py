@@ -24,7 +24,8 @@ class DriverInputs:
     pedal: float = 0.0  # accelerator 0..1
     brake: float = 0.0  # 0..1
     clutch: float = 0.0  # 0 = released (engaged), 1 = fully pressed
-    gear: int = 0  # requested gear: 0 = neutral, -1 = reverse, 1..5
+    gear: int = 0  # manual: requested gear (0 = neutral, -1 = reverse, 1..6); automatic in M: requested gear
+    selector: str = "P"  # automatic: P R N D M
     handbrake: bool = False
     ac: bool = False
     lights: bool = False
@@ -57,6 +58,21 @@ class Actuators:
 
 
 @dataclass
+class TcmReadings:
+    """What the transmission control module sees through its own sensors."""
+
+    tss_rpm: float = 0.0  # input (turbine) speed sensor
+    oss_rpm: float = 0.0  # output speed sensor (gearbox output, before the final drive)
+    tft_c: float = 15.0  # transmission fluid temperature
+    tft_v: float = 3.0
+    range: str = "P"  # range (selector) switch: P R N D M, or "?" for an invalid code
+    tss_ok: bool = True  # signal present
+    oss_ok: bool = True
+    solenoid_ok: list[bool] = field(default_factory=lambda: [True, True, True, True])  # shift solenoids A-D
+    brake_switch: bool = False
+
+
+@dataclass
 class Readings:
     """What the ECU sees through its sensors (engineering units after the ECU's own scaling)."""
 
@@ -82,6 +98,7 @@ class Readings:
     fuel_level_pct: float = 60.0
     brake_switch: bool = False
     clutch_switch: bool = False
+    neutral_switch: bool = False  # manual gearbox in neutral
     knock: float = 0.0
     misfire_counts: list[int] = field(default_factory=lambda: [0, 0, 0, 0])  # cumulative, from CKP analysis
     # Raw signal voltages (the ECU range-checks these)

@@ -127,3 +127,39 @@ def standard_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: f
         d.brake_to_stop()
         d.wait(60.0)
     return d
+
+
+def automatic_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: float = 1.0) -> ScriptedDriver:
+    """The standard cycle for the automatic gearbox: idle in P, select D with the brake, pull away, a kickdown,
+    a steady 60 km/h cruise (lock-up), coast down, stop and idle in D, then P. Stops early if the engine dies."""
+    d = ScriptedDriver(sim, every_s=rec_every_s)
+
+    def alive() -> bool:
+        return sim.ecu.mode == "run"
+
+    d.wait(60.0)
+    if alive():
+        d.ramp("brake", 0.5, 0.2)
+        d.d.selector = "D"
+        d.wait(1.5)
+        d.ramp("brake", 0.0, 0.2)
+        d.accelerate_until(0.45, kmh=55, timeout=40)  # moderate: holds each gear a few seconds
+    if alive():
+        d.ramp("pedal", 1.0, 0.1)  # kickdown
+        d.wait(4.0)
+        d.ramp("pedal", 0.4, 0.3)
+        d.accelerate_until(0.45, kmh=60, timeout=30)
+    if alive():
+        d.hold_speed(60.0, cruise_s)
+    if alive():
+        d.ramp("pedal", 0.0, 0.2)
+        d.wait(6.0)
+        t0 = sim.t
+        while abs(sim.plant.vehicle.v) > 0.0 and sim.t - t0 < 40.0:
+            d.d.brake = 0.4
+            d._step()
+        d.wait(30.0)
+        d.d.selector = "P"
+        d.ramp("brake", 0.0, 0.2)
+        d.wait(10.0)
+    return d

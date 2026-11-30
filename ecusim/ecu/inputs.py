@@ -241,7 +241,8 @@ class InputProcessor:
                              testable=not (t_lo or t_hi) and not ecm.act.vent_closed and ecm.evap_request is None)
         k["fan"].update(dt, not r.fan_ok, rep, testable=ecm.act.fan > 0)
         k["vss"].update(dt, r.vss_kmh < 2.0, rep,
-                        testable=running and r.rpm > 1800.0 and ecm.load_rel > 0.3 and not r.clutch_switch)
+                        testable=running and r.rpm > 1800.0 and ecm.load_rel > 0.3 and not r.clutch_switch
+                        and not r.neutral_switch and (ecm.gearbox != "automatic" or ecm.drive_engaged))
         k["level_circ"].update(dt, r.fuel_level_v < 0.2 or r.fuel_level_v > 4.8, rep)
         if running:
             self.fuel_used_g += ecm.fuel.injected_gps * dt

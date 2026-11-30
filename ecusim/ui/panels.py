@@ -87,7 +87,21 @@ INTERNAL = [
     ("osc_state", "Catalyst O2 storage (true)", "0-1", True),
     ("torque_ind", "Indicated torque (true)", "Nm", True),
     ("torque_brake", "Brake torque (true)", "Nm", True),
+    # automatic gearbox (shown only when fitted): what the TCM sees and commands
+    ("tcm_gear", "TCM: gear commanded", "", False),
+    ("gear_ratio_meas", "TCM: measured ratio (input/output)", "", False),
+    ("tss_rpm", "TCM: turbine (input) speed", "rpm", False),
+    ("oss_rpm", "TCM: output speed", "rpm", False),
+    ("tcc_slip", "TCM: converter slip", "rpm", False),
+    ("tcc_cmd", "TCM: lock-up clutch command", "%", False),
+    ("torque_red", "TCM: torque reduction request", "%", False),
+    ("tft_read", "TCM: fluid temperature", "°C", False),
+    ("line_kpa", "TCM: line pressure", "kPa", False),
+    ("tft", "Fluid temperature (true)", "°C", True),
+    ("tcc_locked", "Lock-up clutch gripping (true)", "0-1", True),
 ]
+AUTO_ONLY = {"tcm_gear", "gear_ratio_meas", "tss_rpm", "oss_rpm", "tcc_slip", "tcc_cmd", "torque_red", "tft_read",
+             "line_kpa", "tft", "tcc_locked"}
 
 
 class LiveDataPanel(QWidget):
@@ -116,6 +130,7 @@ class LiveDataPanel(QWidget):
             self.internal.setItem(row, 0, it)
             self.internal.setItem(row, 2, _item(unit))
         self.truth.toggled.connect(self._apply_truth)
+        self._auto_shown = None
         self._apply_truth(False)
 
         left = QGroupBox("Generic OBD-II, Mode 01 (as a scan tool sees it)")
@@ -133,15 +148,29 @@ class LiveDataPanel(QWidget):
         lay.addWidget(split)
 
     def _apply_truth(self, on: bool) -> None:
-        for row, (*_, is_truth) in enumerate(INTERNAL):
-            self.internal.setRowHidden(row, is_truth and not on)
+        auto = bool(self.ctl.latest.get("automatic"))
+        for row, (k, _label, _unit, is_truth) in enumerate(INTERNAL):
+            self.internal.setRowHidden(row, (is_truth and not on) or (k in AUTO_ONLY and not auto)
+                                       or (k in ("clutch_torque", "gear") and auto))
 
     def refresh(self) -> None:
         d = dict(self.ctl.latest_diag, obd_standard=self.ctl.info.obd_standard)
+        tcm = self.ctl.runner.latest_tcm
         powered = d.get("powered", False)
+        auto = bool(self.ctl.latest.get("automatic"))
+        if auto != self._auto_shown:
+            self._auto_shown = auto
+            self._apply_truth(self.truth.isChecked())
         for row, pid in enumerate(self.pids):
+            src = d
+            if pid == 0xA4:  # the TCM's PID
+                if tcm is None:
+                    self.obd.setItem(row, 2, _item("(no TCM: manual gearbox)", align_right=True))
+                    self.obd.setItem(row, 4, _item(""))
+                    continue
+                src = tcm
             if powered:
-                raw = MODE01[pid].encode(d)
+                raw = MODE01[pid].encode(src)
                 self.obd.setItem(row, 2, _item(_fmt(MODE01[pid].decode(raw)), align_right=True))
                 self.obd.setItem(row, 4, _item(raw.hex(" ").upper(), mono=True))
             else:
@@ -167,6 +196,10 @@ CHART_PRESETS = {
     "Downstream O2": ["nb_volts"],
     "Load": ["calc_load_pct", "abs_load_pct"],
     "Battery": ["vbatt"],
+    "Transmission speeds": ["rpm", "tss_rpm", "oss_rpm"],
+    "Converter": ["tcc_slip", "tcc_cmd"],
+    "Gear (automatic)": ["tcm_gear", "box_gear"],
+    "Transmission fluid": ["tft", "tft_read"],
 }
 CHART_YRANGE = {"Downstream O2": (0.0, 1.0)}  # fixed scales where autoscaling would exaggerate ripple
 COLORS = ["#ff8c28", "#4aa3ff", "#5ad17a", "#e05555", "#c08cff"]
@@ -466,6 +499,14 @@ class EnvironmentPanel(QWidget):
         form.addRow("Barometric pressure", self.baro)
         form.addRow("Road grade", g_row)
         form.addRow("Fuel level (set on release)", f_row)
+        self.trailer = QSpinBox()
+        self.trailer.setRange(0, 1500)
+        self.trailer.setSingleStep(100)
+        self.trailer.setSuffix(" kg")
+        self.trailer.setSpecialValueText("no trailer")
+        self.trailer.setToolTip("Towing load: more work for the engine; with the automatic, a hotter gearbox")
+        self.trailer.valueChanged.connect(lambda v: ctl.set_trailer(float(v)))
+        form.addRow("Trailer", self.trailer)
         form.addRow("Time acceleration", self.scale)
         form.addRow("", self.pause)
         box = QGroupBox("Environment")
@@ -548,7 +589,24 @@ class VehicleInfoPanel(QWidget):
         form.addRow(apply, self.applied)
         box = QGroupBox("Vehicle information reported to scan tools")
         box.setLayout(form)
+        self.gearbox = QComboBox()
+        self.gearbox.addItem("6-speed manual", "manual")
+        self.gearbox.addItem("6-speed automatic (torque converter, own TCM on the bus)", "automatic")
+        self.gearbox.setCurrentIndex(max(0, self.gearbox.findData(ctl.gearbox)))
+        fit = QPushButton("Fit gearbox")
+        fit.clicked.connect(self._fit_gearbox)
+        self.gearbox_state = QLabel("")
+        self.gearbox_state.setWordWrap(True)
+        grow = QHBoxLayout()
+        grow.addWidget(self.gearbox, 1)
+        grow.addWidget(fit)
+        gform = QFormLayout()
+        gform.addRow("Gearbox", grow)
+        gform.addRow("", self.gearbox_state)
+        gbox = QGroupBox("Car")
+        gbox.setLayout(gform)
         lay = QVBoxLayout(self)
+        lay.addWidget(gbox)
         lay.addWidget(box)
         lay.addStretch(1)
         self._validate(self.vin.text())
@@ -567,6 +625,18 @@ class VehicleInfoPanel(QWidget):
             self.vin.setText(with_check_digit(self.vin.text().upper()))
         except ValueError as e:
             self.vin_state.setText(f"<span style='color:#d55'>{e}</span>")
+
+    def _fit_gearbox(self) -> None:
+        want = self.gearbox.currentData()
+        if want == self.ctl.gearbox:
+            self.gearbox_state.setText("Already fitted.")
+            return
+        if self.ctl.latest.get("key", 0) >= 2 or self.ctl.latest.get("rpm", 0.0) > 50.0:
+            self.gearbox_state.setText("<span style='color:#d55'>Switch the ignition OFF first.</span>")
+            return
+        self.ctl.set_gearbox(want)
+        self.gearbox_state.setText("Fitted. The automatic adds a TCM on the diagnostic bus (0x7E1 / 0x7E9)."
+                                   if want == "automatic" else "Fitted.")
 
     def _apply(self) -> None:
         vin = self.vin.text().upper()
@@ -621,7 +691,12 @@ class DiagnosticsPanel(QWidget):
         soak = QPushButton("Key off and soak")
         soak.clicked.connect(lambda: ctl.soak(self.soak_h.value()))
 
+        self.module = QComboBox()
+        self.module.addItem("ECM (engine)", "ECM")
+        self.module.addItem("TCM (automatic gearbox)", "TCM")
+        self.module.setToolTip("Which module's memory to show; a scan tool sees each separately")
         top = QHBoxLayout()
+        top.addWidget(self.module)
         top.addWidget(self.mil)
         top.addWidget(self.counters, 1)
         actions = QHBoxLayout()
@@ -676,6 +751,15 @@ class DiagnosticsPanel(QWidget):
             self.ctl.battery_disconnect()
 
     def refresh(self) -> None:
+        auto = self.ctl.gearbox == "automatic"
+        if self.module.isEnabled() != auto:
+            self.module.setEnabled(auto)
+            if not auto:
+                self.module.setCurrentIndex(0)
+        if self.module.currentData() == "TCM":
+            self._refresh_tcm()
+            return
+        self._freeze_pids = FREEZE_PIDS
         d = self.ctl.latest_diag
         mil = d.get("mil", 0)
         txt, col = {0: ("MIL off", "#888"), 1: ("MIL ON", "#e8a000"), 2: ("MIL FLASHING", "#e33")}[mil]
@@ -702,7 +786,7 @@ class DiagnosticsPanel(QWidget):
         key = (ff[0], id(ff[1])) if ff else None
         if key != self._ff_key:
             self._ff_key = key
-            pids = sorted(p for p in FREEZE_PIDS if p in MODE01) if ff else []
+            pids = sorted(p for p in self._freeze_pids if p in MODE01) if ff else []
             self.ff.setRowCount(len(pids) + (1 if ff else 0))
             if ff:
                 self.ff.setItem(0, 0, _item("02", mono=True))
@@ -714,7 +798,55 @@ class DiagnosticsPanel(QWidget):
                     self.ff.setItem(row, 0, _item(f"{pid:02X}", mono=True))
                     self.ff.setItem(row, 1, _item(p.name))
                     self.ff.setItem(row, 2, _item(f"{_fmt(p.decode(p.encode(vals)))} {p.unit}"))
-        m06 = d.get("mode06", {})
+        self._show_mode06(d.get("mode06", {}))
+
+    def _refresh_tcm(self) -> None:
+        d = self.ctl.runner.latest_tcm or {}
+        mil = bool(d.get("mon01", (0,))[0] & 0x80)
+        txt, col = ("TCM requests the MIL (ECM stores P0700)", "#e8a000") if mil else ("no MIL request", "#888")
+        self.mil.setText(f"<b style='font-size:15px;color:{col}'>{txt}</b>")
+        self.counters.setText(f"gear <b>{d.get('gear', 0)}</b> · measured ratio <b>{d.get('gear_ratio', 0.0):.3f}</b> · "
+                              f"fluid <b>{d.get('tft', 0.0):.0f} °C</b>")
+        self._freeze_pids = {0x02, 0x0C, 0x0D, 0xA4}
+        self._show_codes(d)
+        self._show_mode06({})
+
+    def _show_codes(self, d: dict) -> None:
+        conf = set(d.get("dtc_confirmed", ()))
+        pend = set(d.get("dtc_pending", ()))
+        perm = set(d.get("dtc_permanent", ()))
+        ff = d.get("freeze_frame")
+        codes = sorted(conf | pend | perm)
+        self.dtcs.setRowCount(len(codes))
+        for row, c in enumerate(codes):
+            self.dtcs.setItem(row, 0, _item(c, mono=True))
+            self.dtcs.setItem(row, 1, _item(describe(c)))
+            for col, s in ((2, pend), (3, conf), (4, perm)):
+                self.dtcs.setItem(row, col, _item("●" if c in s else ""))
+            self.dtcs.setItem(row, 5, _item("●" if ff and ff[0] == c else ""))
+        key = (ff[0], id(ff[1]), id(self._freeze_pids)) if ff else None
+        if key != self._ff_key:
+            self._ff_key = key
+            pids = sorted(p for p in self._freeze_pids if p in MODE01) if ff else []
+            self.ff.setRowCount(len(pids) + (1 if ff else 0))
+            if ff:
+                self.ff.setItem(0, 0, _item("02", mono=True))
+                self.ff.setItem(0, 1, _item("DTC that stored the freeze frame"))
+                self.ff.setItem(0, 2, _item(ff[0], mono=True))
+                vals = dict(ff[1], obd_standard=self.ctl.info.obd_standard)
+                for row, pid in enumerate(pids, start=1):
+                    p = MODE01[pid]
+                    self.ff.setItem(row, 0, _item(f"{pid:02X}", mono=True))
+                    self.ff.setItem(row, 1, _item(p.name))
+                    try:
+                        self.ff.setItem(row, 2, _item(f"{_fmt(p.decode(p.encode(vals)))} {p.unit}"))
+                    except KeyError:
+                        self.ff.setItem(row, 2, _item("—"))
+        else:
+            if not ff:
+                self.ff.setRowCount(0)
+
+    def _show_mode06(self, m06: dict) -> None:
         mkey = tuple(sorted((k, v) for k, v in m06.items()))
         if mkey != self._m06_key:
             self._m06_key = mkey
@@ -944,6 +1076,9 @@ class FaultsPanel(QWidget):
             w.setVisible(sev)
         for w in (self.cyl, self.cyl_lbl):
             w.setVisible(d is not None and d.per_cylinder)
+        if d is not None and d.per_cylinder:
+            self.cyl_lbl.setText(d.index_name)
+            self.cyl.setRange(1, len(d.index_labels))
         for w in (self.mode, self.mode_lbl):
             w.setVisible(sensor)
         if d is None:
@@ -953,7 +1088,10 @@ class FaultsPanel(QWidget):
                 w.setVisible(False)
             return
         self.title.setText(f"<b>{d.name}</b> <span style='color:#888'>({d.group})</span>")
-        self.expected.setText(f"Expected: {d.expected}")
+        needs_auto = d.needs == "automatic" and self.ctl.gearbox != "automatic"
+        self.enable.setEnabled(not needs_auto)
+        self.expected.setText(f"Expected: {d.expected}" + (
+            "<br><b>Needs the automatic gearbox</b> (Vehicle info → Gearbox)." if needs_auto else ""))
         if sev:
             self.value.setRange(d.lo, d.hi)
             self.value.setSuffix(f" {d.unit}")
@@ -1051,7 +1189,8 @@ class FaultsPanel(QWidget):
             else:
                 txt = MODE_LABELS.get(s.mode, s.mode)
             if d.per_cylinder:
-                txt += f", cyl {s.cylinder}"
+                label = d.index_labels[s.cylinder - 1] if 0 < s.cylinder <= len(d.index_labels) else s.cylinder
+                txt += f", {d.index_name.lower()} {label}"
             if s.intermittent:
                 txt += " (intermittent)"
             it.setText(1, txt)

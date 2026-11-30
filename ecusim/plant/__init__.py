@@ -56,6 +56,8 @@ class Plant:
         self.thermal.soak(temp_c)
         ex = self.exhaust
         ex.egt_c = ex.wall_c = ex.cat_in_c = ex.cat_c = temp_c
+        if self.vehicle.auto is not None:
+            self.vehicle.auto.soak(temp_c)
 
     def set_warm(self, coolant_c: float = 90.0, oil_c: float = 95.0, cat_c: float = 450.0) -> None:
         """Hot-soak state, e.g. a restart a few minutes after a drive."""
@@ -66,6 +68,8 @@ class Plant:
         ex = self.exhaust
         ex.cat_c = cat_c
         ex.wall_c = ex.egt_c = ex.cat_in_c = 0.8 * cat_c
+        if self.vehicle.auto is not None:
+            self.vehicle.auto.soak(coolant_c - 5.0)
 
     # ----------------------------------------------------------------- simulation
     def step(self, dt: float, act: Actuators, drv: DriverInputs) -> None:
@@ -129,11 +133,16 @@ class Plant:
         spark = act.spark_deg
 
         veh = self.vehicle
-        if drv.gear != veh.gear and not veh.shift(drv.gear, drv.clutch):
-            drv.gear = veh.gear  # refused (clutch not pressed): stays in the old gear
-        starter_on = drv.starter and (
-            not self.starter_interlock or veh.gear == 0 or drv.clutch >= veh.spec.shift_clutch_min
-        )
+        veh.coolant_c, veh.ambient_c = th.coolant_c, env.ambient_c
+        if veh.auto is not None:
+            # range (inhibitor) switch: the starter only turns in P or N
+            starter_on = drv.starter and (not self.starter_interlock or drv.selector in ("P", "N"))
+        else:
+            if drv.gear != veh.gear and not veh.shift(drv.gear, drv.clutch):
+                drv.gear = veh.gear  # refused (clutch not pressed): stays in the old gear
+            starter_on = drv.starter and (
+                not self.starter_interlock or veh.gear == 0 or drv.clutch >= veh.spec.shift_clutch_min
+            )
         self.starter_engaged = starter_on
         accessory = self.elec.alt_torque_nm + 1.0 + (6.0 if drv.ac and rpm > 500 else 0.0)
         eng.step(

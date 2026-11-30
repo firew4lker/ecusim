@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Longitudinal vehicle and driveline: clutch (stick-slip), 6-speed gearbox, road load, brakes (DESIGN §4.9)."""
+"""Longitudinal vehicle and driveline: clutch (stick-slip) and 6-speed manual gearbox, or the automatic in
+``automatic.py``; road load (with an optional trailer) and brakes (DESIGN §4.9, §15)."""
 
 from __future__ import annotations
 
@@ -7,9 +8,11 @@ import math
 from dataclasses import dataclass
 
 from ..core.tables import clamp
+from .automatic import AutomaticGearbox
 from .engine import EngineCore
 
 G = 9.81
+STATIC_BRAKE_FACTOR = 1.6
 # 6th is an overdrive economy gear (~2250 rpm at 100 km/h); top speed is still reached in 5th
 GEAR_RATIOS = {-1: -3.50, 0: 0.0, 1: 3.55, 2: 1.90, 3: 1.28, 4: 0.95, 5: 0.76, 6: 0.64}
 GEAR_NAMES = {-1: "R", 0: "N", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"}
@@ -46,6 +49,10 @@ class Vehicle:
         self.trip_m = 0.0
         self.grade_pct = 0.0
         self.last_shift_refused = False
+        self.auto: AutomaticGearbox | None = None  # set for the automatic gearbox
+        self.trailer_kg = 0.0
+        self.coolant_c = 15.0  # for the transmission fluid cooler (set by the plant every step)
+        self.ambient_c = 15.0
 
     # ------------------------------------------------------------------ properties
     @property
@@ -53,7 +60,13 @@ class Vehicle:
         return self.v * 3.6
 
     @property
+    def mass_total(self) -> float:
+        return self.spec.mass_kg + self.trailer_kg
+
+    @property
     def ratio(self) -> float:
+        if self.auto is not None:
+            return self.auto.total_ratio
         return GEAR_RATIOS[self.gear] * self.spec.final_drive
 
     def clutch_shaft_omega(self) -> float:
@@ -83,8 +96,8 @@ class Vehicle:
     def _resist_force(self, v: float) -> float:
         """Aero + rolling + grade, signed so that positive resists forward motion (excludes brakes)."""
         s = self.spec
-        m = s.mass_kg
-        f = 0.5 * s.air_density * s.cd * s.frontal_area_m2 * v * abs(v)
+        m = self.mass_total
+        f = 0.5 * s.air_density * s.cd * (s.frontal_area_m2 + (1.5 if self.trailer_kg > 0 else 0.0)) * v * abs(v)
         if abs(v) > 0.01:
             f += s.crr * m * G * math.copysign(1.0, v)
         f += m * G * math.sin(math.atan(self.grade_pct / 100.0))
@@ -92,16 +105,17 @@ class Vehicle:
 
     def _brake_force(self, brake: float, handbrake: bool) -> float:
         s = self.spec
-        return s.mass_kg * (clamp(brake, 0.0, 1.0) * s.brake_decel + (s.handbrake_decel if handbrake else 0.0))
+        return self.mass_total * (clamp(brake, 0.0, 1.0) * s.brake_decel + (s.handbrake_decel if handbrake else 0.0))
 
     def _advance_vehicle(self, dt: float, f_drive: float, f_brake: float) -> None:
         """Integrate road speed with Coulomb-style brakes/rolling resistance that can hold the car still."""
         s = self.spec
-        m_eff = s.mass_kg * s.rotating_mass_factor
+        m_eff = self.mass_total * s.rotating_mass_factor
         v = self.v
         f_ext = f_drive - self._resist_force(v)
         if abs(v) < 0.02:
-            static = f_brake + s.crr * s.mass_kg * G
+            # standing still, brakes hold well beyond what they decelerate with (static friction, torque reserve)
+            static = STATIC_BRAKE_FACTOR * f_brake + s.crr * self.mass_total * G
             if abs(f_ext) <= static:
                 self.v = 0.0
                 return
@@ -109,11 +123,17 @@ class Vehicle:
         else:
             f = f_ext - math.copysign(f_brake, v)
         v_new = v + f / m_eff * dt
-        if v != 0.0 and v_new * v < 0.0 and abs(f_ext) <= f_brake + s.crr * s.mass_kg * G:
+        if v != 0.0 and v_new * v < 0.0 and abs(f_ext) <= f_brake + s.crr * self.mass_total * G:
             v_new = 0.0  # brakes stop the car rather than reversing it
         self.v = v_new
 
     def step(self, dt: float, eng: EngineCore, clutch_pedal: float, brake: float, handbrake: bool) -> None:
+        if self.auto is not None:
+            self.auto.step(dt, self, eng, self._brake_force(brake, handbrake))
+            d = abs(self.v) * dt
+            self.odometer_m += d
+            self.trip_m += d
+            return
         s = self.spec
         j_e = eng.spec.inertia_kgm2
         t_e = eng.torque_net
@@ -130,7 +150,7 @@ class Vehicle:
             self._advance_vehicle(dt, 0.0, f_brake)
         else:
             r = s.wheel_radius_m
-            m_eff = s.mass_kg * s.rotating_mass_factor
+            m_eff = self.mass_total * s.rotating_mass_factor
             j_v = m_eff * r * r / (ratio * ratio)
             omega_c = self.v / r * ratio
             # Road load referred to the clutch shaft (brakes oppose motion; at rest they react as needed)

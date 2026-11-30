@@ -4,6 +4,28 @@
 from __future__ import annotations
 
 DESCRIPTIONS: dict[str, str] = {
+    # Automatic gearbox: TCM (and P0700 in the ECM), DESIGN §15.8
+    "P0218": "Transmission fluid over temperature",
+    "P0700": "Transmission control system (TCM requested MIL)",
+    "P0705": "Transmission range sensor circuit",
+    "P0711": "Transmission fluid temperature sensor range/performance",
+    "P0712": "Transmission fluid temperature sensor circuit low",
+    "P0713": "Transmission fluid temperature sensor circuit high",
+    "P0715": "Input/turbine speed sensor circuit",
+    "P0720": "Output speed sensor circuit",
+    "P0730": "Incorrect gear ratio",
+    "P0731": "Gear 1 incorrect ratio",
+    "P0732": "Gear 2 incorrect ratio",
+    "P0733": "Gear 3 incorrect ratio",
+    "P0734": "Gear 4 incorrect ratio",
+    "P0735": "Gear 5 incorrect ratio",
+    "P0736": "Gear 6 incorrect ratio",
+    "P0741": "Torque converter clutch performance or stuck off",
+    "P0742": "Torque converter clutch stuck on",
+    "P0750": "Shift solenoid A",
+    "P0755": "Shift solenoid B",
+    "P0760": "Shift solenoid C",
+    "P0765": "Shift solenoid D",
     "P0010": "Intake camshaft actuator circuit",
     "P0011": "Intake camshaft timing over-advanced",
     "P0012": "Intake camshaft timing over-retarded",

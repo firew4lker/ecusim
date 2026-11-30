@@ -20,8 +20,8 @@ from .elm.cli_args import apply as apply_elm
 from .elm.emulator import CarLink
 from .elm.manager import ElmManager
 from .obd.can_transport import CanConfig, EcuCanServer
-from .obd.server import ObdServer, ServerConfig
-from .obd.vehicle_info import VehicleInfo, vin_is_valid
+from .obd.server import ObdServer, ServerConfig, tcm_server
+from .obd.vehicle_info import TcmInfo, VehicleInfo, vin_is_valid
 from .persistence import StateStore, capture
 from .runtime import RealtimeRunner
 from .sim import Simulator
@@ -30,6 +30,8 @@ HELP = """commands:
   on | off            key on / key off
   start               key on and crank until the engine runs
   pedal <0-100>       accelerator pedal %
+  brake <0-100>       brake pedal %
+  select P|R|N|D|M    automatic gearbox selector (hold the brake to leave P)
   status              print live values
   bus                 print CAN statistics and the last frames
   elm                 print ELM327 adapter status and the last commands
@@ -60,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-console", action="store_true", help="run without the interactive console")
     ap.add_argument("--state-dir", default=None, help="load/save ECU keep-alive memory here")
     ap.add_argument("--no-can", action="store_true", help="no CAN bus (use with an --elm-... switch)")
+    ap.add_argument("--gearbox", choices=["manual", "automatic"], default="manual",
+                    help="6-speed manual, or 6-speed automatic with its own TCM on the bus (default manual)")
     from .elm.cli_args import add_arguments as add_elm_arguments
 
     add_elm_arguments(ap)
@@ -72,19 +76,22 @@ def main(argv: list[str] | None = None) -> int:
     store = StateStore(args.state_dir) if args.state_dir else None
     kam, nvm = store.load() if store else (None, None)
     if kam or nvm:
-        sim = StateStore.build_sim(kam, nvm, args.ambient)
+        sim = StateStore.build_sim(kam, nvm, args.ambient, gearbox=args.gearbox)
         if args.vin is None:
             info = StateStore.vehicle_info(nvm)
     else:
-        sim = Simulator(ambient_c=args.ambient, baro_kpa=args.baro)
+        sim = Simulator(ambient_c=args.ambient, baro_kpa=args.baro, gearbox=args.gearbox)
     runner = RealtimeRunner(sim, time_scale=args.time_scale)
     obd = ObdServer(runner.diag_source, info, ServerConfig(),
                     on_clear=lambda: runner.submit(lambda s: s.ecu.diag.clear()))
     cfg = CanConfig(args.interface, args.channel, args.bitrate, args.extended, _parse_padding(args.padding),
                     tty_baudrate=args.tty_baudrate)
-    can_srv = None if args.no_can else EcuCanServer(cfg, obd.handle, runner.powered)
+    obd_tcm = tcm_server(lambda: runner.latest_tcm, TcmInfo(vin=info.vin, region=info.region),
+                         on_clear=lambda: runner.submit(lambda s: s.tcm.dtc.clear() if s.tcm else None))
+    modules = [("TCM", obd_tcm.handle)]
+    can_srv = None if args.no_can else EcuCanServer(cfg, obd.handle, runner.powered, modules=modules)
     car = CarLink(obd.handle, runner.powered, lambda: float(runner.latest.get("vbatt", 12.6)),
-                  lambda: (cfg.extended, cfg.bitrate, cfg.padding))
+                  lambda: (cfg.extended, cfg.bitrate, cfg.padding), modules=modules)
     elm = ElmManager(car, Path(args.state_dir) / "config.json" if args.state_dir else None)
 
     runner.start()
@@ -145,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
                 key(KEY_OFF)
             elif cmd == "start":
                 start_engine()
+            elif cmd == "brake" and len(parts) == 2:
+                v = max(0.0, min(100.0, float(parts[1]))) / 100.0
+                runner.submit(lambda s, v=v: setattr(s.driver, "brake", v))
+            elif cmd == "select" and len(parts) == 2 and parts[1].upper() in ("P", "R", "N", "D", "M"):
+                runner.submit(lambda s, v=parts[1].upper(): setattr(s.driver, "selector", v))
             elif cmd == "pedal" and len(parts) == 2:
                 v = max(0.0, min(100.0, float(parts[1]))) / 100.0
                 runner.submit(lambda s, v=v: setattr(s.driver, "pedal", v))

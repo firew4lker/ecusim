@@ -44,7 +44,8 @@ class ObdServer:
         self.info = info or VehicleInfo()
         self.cfg = config or ServerConfig()
         self.on_clear = on_clear
-        self.mode01_pids = set(MODE01)
+        self.mode01_pids = set(MODE01) - {0xA4}  # the gear is the TCM's (DESIGN §15.7)
+        self.freeze_pids = FREEZE_PIDS
         self.mode09 = {
             0x02: lambda d: (1, self.info.vin_bytes),
             0x04: lambda d: (1, self.info.calid_bytes),
@@ -107,11 +108,11 @@ class ObdServer:
             if frame != 0:
                 continue
             if pid in SUPPORT_PIDS:
-                if pid == 0x00 or any(p > pid for p in FREEZE_PIDS):
-                    out += bytes([pid, 0]) + support_bitmap(FREEZE_PIDS, pid)
+                if pid == 0x00 or any(p > pid for p in self.freeze_pids):
+                    out += bytes([pid, 0]) + support_bitmap(self.freeze_pids, pid)
             elif pid == 0x02:
                 out += bytes([0x02, 0]) + (encode_dtc(ff[0]) if ff else b"\x00\x00")
-            elif ff and pid in FREEZE_PIDS and pid in MODE01:
+            elif ff and pid in self.freeze_pids and pid in MODE01:
                 vals = dict(ff[1], obd_standard=self.info.obd_standard)
                 out += bytes([pid, 0]) + MODE01[pid].encode(vals)
         if len(out) == 1:
@@ -172,3 +173,17 @@ class ObdServer:
         if self.on_clear:
             self.on_clear()
         return b"\x44"
+
+
+def tcm_server(source: Callable[[], dict | None], info, on_clear: Callable[[], None] | None = None) -> ObdServer:
+    """Generic OBD for the transmission control module (DESIGN §15.7): its own monitor status, the actual
+    gear (PID A4), its codes and freeze frame, and its calibration identity in Mode 09."""
+    srv = ObdServer(source, info, on_clear=on_clear)
+    srv.mode01_pids = {0x01, 0xA4}
+    srv.freeze_pids = {0x02, 0x0C, 0x0D, 0xA4}
+    srv.mode09 = {
+        0x04: lambda d: (1, info.calid_bytes),
+        0x06: lambda d: (1, info.cvn_bytes),
+        0x0A: lambda d: (1, info.ecu_name_bytes),
+    }
+    return srv

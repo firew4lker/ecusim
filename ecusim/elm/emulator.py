@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
-from ..obd.can_transport import ADDR_11BIT, ADDR_29BIT
+from ..obd.can_transport import ADDR_11BIT, ADDR_29BIT, module_addr
 
 DEFAULT_IDENTITY = "ELM327 v1.5"
 IDENTITIES = ("ELM327 v1.5", "ELM327 v2.1", "ELM327 v1.4b", "ELM327 v1.3a")
@@ -57,6 +57,8 @@ class CarLink:
     powered: Callable[[], bool]  # ECU on the bus (key on)
     vbatt: Callable[[], float]  # voltage on OBD pin 16
     bus: Callable[[], tuple[bool, int, int | None]]  # (29-bit, bitrate, padding) of the simulated car
+    # further modules on the bus, e.g. [("TCM", handler)]; a handler returning None means "not fitted"
+    modules: list = field(default_factory=list)
 
 
 @dataclass
@@ -265,27 +267,36 @@ class Elm327:
         if ext and s.header is not None and not s.header_29:
             req_id = (s.priority << 24) | s.header  # an 11-bit style header on a 29-bit bus
         self.on_frame("rx", req_id, ext, bytes([len(req)]) + req + bytes([ELM_PADDING]) * (7 - len(req)))
-        if req_id == addr["functional"]:
-            resp = self.car.handler(req, True)
-        elif req_id == addr["request"]:
-            resp = self.car.handler(req, False)
-        else:
-            resp = None  # no module at that address
-        if resp is None:
-            return lines + ["NO DATA"], self.latency_s
+        # every module on the bus: the ECM, then any others (the TCM); a functional request is answered by each
+        modules = [("ECM", self.car.handler)] + list(self.car.modules)
+        answers = []
+        for name, handler in modules:
+            a = module_addr(name, ext)
+            if req_id == addr["functional"]:
+                resp = handler(req, True)
+            elif req_id == a["request"]:
+                resp = handler(req, False)
+            else:
+                continue  # not addressed to this module
+            if resp is not None:
+                answers.append((a, resp))
         _, _, padding = self.car.bus()
-        frames = segment(resp, padding)
-        resp_id = addr["response"]
-        for i, f in enumerate(frames):
-            self.on_frame("tx", resp_id, ext, f)
-            if i == 0 and len(frames) > 1:  # the adapter's flow control after the first frame
-                fc_id = addr["request"]
-                self.on_frame("rx", fc_id, ext, bytes([0x30, 0x00, 0x00]) + bytes([ELM_PADDING]) * 5)
-        if s.cra is not None and s.cra != resp_id:
+        shown = 0
+        for a, resp in answers:
+            frames = segment(resp, padding)
+            resp_id = a["response"]
+            for i, f in enumerate(frames):
+                self.on_frame("tx", resp_id, ext, f)
+                if i == 0 and len(frames) > 1:  # the adapter's flow control after the first frame
+                    self.on_frame("rx", a["request"], ext, bytes([0x30, 0x00, 0x00]) + bytes([ELM_PADDING]) * 5)
+            if s.cra is not None and s.cra != resp_id:
+                continue
+            shown += 1
+            self.stats["responses"] += 1
+            if s.responses:
+                lines += self._format(resp, frames, resp_id, ext)
+        if not shown:
             return lines + ["NO DATA"], self.latency_s
-        self.stats["responses"] += 1
-        if s.responses:
-            lines += self._format(resp, frames, resp_id, ext)
         return lines, self.latency_s
 
     # ------------------------------------------------------------------ formatting

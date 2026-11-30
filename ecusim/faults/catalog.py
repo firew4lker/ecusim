@@ -37,8 +37,11 @@ class FaultDef:
     hi: float = 1.0
     default: float = 1.0
     nominal: float = 0.0
-    per_cylinder: bool = False
-    apply: Callable[["Simulator", float, int], None] | None = None  # (sim, value, cylinder index)
+    per_cylinder: bool = False  # chosen per index: cylinder 1-4 by default (see index_name / index_labels)
+    apply: Callable[["Simulator", float, int], None] | None = None  # (sim, value, 0-based index)
+    index_name: str = "Cylinder"
+    index_labels: tuple[str, ...] = ("1", "2", "3", "4")
+    needs: str = ""  # "automatic": only on a car with the automatic gearbox
     # sensor faults
     channel: str = ""
     modes: tuple[str, ...] = ()
@@ -58,6 +61,24 @@ def _set_list(attr_path: str):
         getattr(obj, last)[cyl] = v
 
     return apply
+
+
+def _auto(fn):
+    """Apply only on a car with the automatic gearbox: fn(gearbox, value, index)."""
+
+    def apply(sim: "Simulator", v: float, idx: int) -> None:
+        box = sim.plant.vehicle.auto
+        if box is not None:
+            fn(box, v, idx)
+
+    return apply
+
+
+def _slip(box, v: float, idx: int) -> None:
+    if v > 0.0:
+        box.slip_gear, box.slip_severity = idx + 1, v / 100.0
+    elif box.slip_gear == idx + 1:
+        box.slip_gear, box.slip_severity = None, 0.0
 
 
 def _set(attr_path: str, transform=lambda v: v):
@@ -206,6 +227,34 @@ FAULTS: list[FaultDef] = [
     FaultDef("s_level", "Sensors", "Fuel level sensor", SENSOR, "stuck → P0461", channel="fuel_level",
              modes=_CIRCUIT + (STUCK, OFFSET), amounts={OFFSET: ("%", -40, 40, 20, 1.0), STUCK: ("", 0, 0, 0, 1.0)}),
     FaultDef("s_vss", "Sensors", "Vehicle speed signal", SENSOR, "→ P0500", channel="vss", modes=(OPEN,)),
+    # ---------------------------------------------------------------- automatic gearbox (DESIGN §15.9)
+    FaultDef("gear_slip", "Transmission", "Slipping clutch in a gear", SEVERITY,
+             "engine flares in that gear, slow shift into it → P073n (n = gear), TCM requests MIL → P0700",
+             "% grip lost", 20, 95, 85, 0, per_cylinder=True, index_name="Gear",
+             index_labels=("1", "2", "3", "4", "5", "6"), needs="automatic", apply=_auto(_slip)),
+    FaultDef("tcc_stuck_off", "Transmission", "Converter clutch stuck off", TOGGLE,
+             "never locks: higher rpm and fluid temperature at cruise → P0741", needs="automatic",
+             apply=_auto(lambda b, v, i: setattr(b, "tcc_stuck", "off" if v else None))),
+    FaultDef("tcc_stuck_on", "Transmission", "Converter clutch stuck on", TOGGLE,
+             "harsh engagement, the engine stalls when the car stops → P0742", needs="automatic",
+             apply=_auto(lambda b, v, i: setattr(b, "tcc_stuck", "on" if v else None))),
+    FaultDef("shift_solenoid", "Transmission", "Shift solenoid circuit open", TOGGLE,
+             "limp home in 3rd, no lock-up → P0750/P0755/P0760/P0765 (A-D)", per_cylinder=True,
+             index_name="Solenoid", index_labels=("A", "B", "C", "D"), needs="automatic",
+             apply=lambda s, v, i: s.sensors.solenoid_failed.__setitem__(i, bool(v))),
+    FaultDef("low_atf", "Transmission", "Low transmission fluid", SEVERITY,
+             "slips in every gear, slow shifts, runs hot → P073x, P0218", "% low", 20, 80, 50, 0,
+             needs="automatic", apply=_auto(lambda b, v, i: setattr(b, "low_fluid", v / 100.0))),
+    FaultDef("s_tss", "Transmission", "Input (turbine) speed sensor", SENSOR, "→ P0715, limp home in 3rd",
+             channel="tss", modes=(OPEN,), needs="automatic"),
+    FaultDef("s_oss", "Transmission", "Output speed sensor", SENSOR, "→ P0720, limp home in 3rd",
+             channel="oss", modes=(OPEN,), needs="automatic"),
+    FaultDef("s_tft", "Transmission", "Transmission fluid temperature sensor", SENSOR,
+             "open → P0713, short → P0712, offset → P0711 after ~10 min driving (reads far below the coolant)",
+             channel="tft",
+             modes=_CIRCUIT + (OFFSET,), amounts={OFFSET: ("°C", -60, 60, -50, 1.0)}, needs="automatic"),
+    FaultDef("s_range", "Transmission", "Range (selector) switch", SENSOR, "invalid code → P0705, limp home",
+             channel="range", modes=(OPEN,), needs="automatic"),
 ]
 
 BY_KEY = {f.key: f for f in FAULTS}

@@ -10,25 +10,39 @@ from .core.signals import KEY_ON, KEY_START, DriverInputs, Environment
 from .ecu.ecm import ECM, MODE_RUN
 from .faults.manager import FaultManager
 from .plant import Plant
+from .plant.automatic import AutomaticGearbox
 from .sensors.sensors import Sensors
+from .tcm import TCM
 
 DT = 0.01
 
 
+GEARBOXES = ("manual", "automatic")
+
+
 class Simulator:
-    def __init__(self, ambient_c: float = 15.0, baro_kpa: float = 101.3, seed: int = 1):
+    def __init__(self, ambient_c: float = 15.0, baro_kpa: float = 101.3, seed: int = 1, gearbox: str = "manual"):
+        if gearbox not in GEARBOXES:
+            raise ValueError(f"gearbox must be one of {GEARBOXES}")
+        self.gearbox = gearbox
         self.dt = DT
         self.t = 0.0
         self.rng = random.Random(seed)
         self.env = Environment(ambient_c=ambient_c, baro_kpa=baro_kpa)
         self.plant = Plant(self.env, self.rng, DT)
+        self.tcm: TCM | None = None
+        if gearbox == "automatic":
+            self.plant.vehicle.auto = AutomaticGearbox()
+            self.tcm = TCM()
         self.plant.soak(ambient_c)
         self.sensors = Sensors(self.rng)
         self.ecu = ECM()
+        self.ecu.gearbox = gearbox
         self.driver = DriverInputs()
         self.faults = FaultManager()
         self.readings = self.sensors.update(DT, self.plant, self.ecu.act, self.driver)
         self._start_req: tuple[float, float] | None = None
+        self.selector_refused_t = -10.0  # last time the shift interlock refused leaving P
 
     # ------------------------------------------------------------------ stepping
     def step(self) -> None:
@@ -38,7 +52,18 @@ class Simulator:
         if f.active or f._applied or self.sensors.faults:
             f.apply(self)
         self.readings = self.sensors.update(self.dt, self.plant, self.ecu.act, self.driver)
+        tcm = self.tcm
+        if tcm is not None:
+            # powertrain bus, one step late like a real CAN message: torque reduction and drive state to the ECM
+            self.ecu.tcm_torque_reduction = tcm.torque_reduction
+            self.ecu.drive_engaged = tcm.in_drive
         act = self.ecu.step(self.dt, self.readings, self.driver.key)
+        if tcm is not None:
+            tr = self.sensors.update_tcm(self.dt, self.plant, self.driver)
+            cmd = tcm.step(self.dt, tr, self.driver, self.driver.key, self.readings.rpm, self.ecu.pedal_pct,
+                           self.ecu.mode == MODE_RUN, self.readings.ect_c)
+            self.plant.vehicle.auto.command(cmd, self.plant.engine.rpm)
+            self.ecu.diag.dtc.follow_request("P0700", tcm.mil and self.driver.ecu_powered)
         self.plant.step(self.dt, act, self.driver)
         self.t += self.dt
 
@@ -167,4 +192,35 @@ class Simulator:
             "leak_gps": p.air.leak_flow * 1000.0,
             "exh_leak": p.exhaust.pre_sensor_leak,
             "fuel_pump": float(e.act.fuel_pump),
+            **self._transmission_snapshot(),
+        }
+
+    SELECTORS = "PRNDM"
+
+    def _transmission_snapshot(self) -> dict[str, float]:
+        """Automatic gearbox values (zeros with the manual). Numbers only: snapshots are exported as CSV."""
+        box, t = self.plant.vehicle.auto, self.tcm
+        if box is None or t is None:
+            return {"automatic": 0.0}
+        return {
+            "automatic": 1.0,
+            "selector_refused": float(self.t - self.selector_refused_t < 1.5),
+            "selector": float(self.SELECTORS.index(self.driver.selector)) if self.driver.selector in self.SELECTORS
+            else 0.0,
+            "tcm_gear": float(t.gear),
+            "box_gear": float(box.gear),
+            "tss_rpm": box.turbine_rpm,
+            "oss_rpm": box.output_rpm(self.plant.vehicle),
+            "tcc_slip": self.plant.engine.rpm - box.turbine_rpm,
+            "tcc_cmd": t.tcc * 100.0,
+            "tcc_locked": float(box.tcc_locked),
+            "tft": box.tft_c,
+            "tft_read": t.tft_c,
+            "line_kpa": box.line_kpa,
+            "shifting": float(box.shifting),
+            "torque_red": t.torque_reduction * 100.0,
+            "tcm_limp": float(t.limp),
+            "tcm_mil": float(t.mil),
+            "gear_ratio_meas": t.ratio_measured,
+            "trailer_kg": self.plant.vehicle.trailer_kg,
         }

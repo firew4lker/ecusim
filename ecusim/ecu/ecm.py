@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 
-from ..calib.engine import mbt_deg
+from ..calib.engine import fmep_bar, mbt_deg
 from ..core.signals import KEY_START, Actuators, Readings
 from ..core.tables import clamp, lowpass_alpha
 from ..plant.air import R_AIR
@@ -41,6 +41,10 @@ class ECM:
         self._last_r = Readings()
         self.evap_request: tuple[bool, float] | None = None  # (vent closed, purge duty) from the EVAP monitor
         self.purge_inhibit = False  # set by the fuel-system monitor's intrusive check
+        # From the TCM over the powertrain bus (automatic gearbox; stay 0 / False with the manual)
+        self.tcm_torque_reduction = 0.0  # 0..1, during shifts
+        self.drive_engaged = False  # D, M or R engaged: the converter loads the idle
+        self.gearbox = "manual"  # set by the simulator; decides PID 65's meaning
         self.diag = Diagnostics(self)
         self._power_down()
 
@@ -214,7 +218,7 @@ class ECM:
         act.throttle_enable = not self.limp
         act.throttle_target = self.air.step(
             dt, self.mode, rpm, r.ect_c, self.t_run, self.pedal_pct, self.cat_heat, r.map_kpa, self.baro_kpa,
-            r.iat_c, False, r.vss_kmh, r.clutch_switch, self.fuel.dfco,
+            r.iat_c, False, r.vss_kmh, r.clutch_switch, self.fuel.dfco, drive=self.drive_engaged,
         )
 
         # ---- spark with knock control
@@ -222,6 +226,9 @@ class ECM:
         act.spark_deg = self.spark.step(
             self.mode, rpm, self.load_rel, r.ect_c, r.iat_c, self.air.idle_active, self.air.err, self.cat_heat
         )
+        if self.mode == MODE_RUN and self.tcm_torque_reduction > 0.0:
+            # torque reduction for a gear change: spark retard (about 2.5 % torque per degree)
+            act.spark_deg -= cal.SHIFT_RETARD_MAX_DEG * self.tcm_torque_reduction
 
         # ---- EVAP purge (or the leak test's own valve commands)
         purge_ok = (
@@ -338,7 +345,26 @@ class ECM:
             "ambient": self.ambient_est_c,
             "oil": r.oil_c,
             "fuel_rate": f.injected_gps * 3.6 / 0.745 if running else 0.0,
+            **self._torque_pids(r, running),
         }
+
+    def _torque_pids(self, r: Readings, running: bool) -> dict:
+        """PIDs 61/62/63/8E/65 from the ECM's own torque model (SAE: percent of the reference torque)."""
+        ind = fric = 0.0
+        if running:
+            eff = max(0.0, math.cos(math.radians(1.8 * min(60.0, abs(mbt_deg(r.rpm, self.load_rel, r.ect_c)
+                                                                       - self.act.spark_deg)))))
+            ind = self.load_rel * cal.IND_TORQUE_FULL_NM * eff
+            fric = fmep_bar(r.rpm) * 1.0e5 * cal.DISPLACEMENT_M3 / (4.0 * math.pi)
+        act = ind / cal.REF_TORQUE_NM * 100.0
+        reduction = self.tcm_torque_reduction if running else 0.0
+        demand = act / max(0.3, 1.0 - reduction) if reduction > 0.0 else act
+        if self.gearbox == "automatic":
+            aux = (0x02, 0x02 if self.drive_engaged else 0x00)  # auto trans: 1 = drive/reverse
+        else:
+            aux = (0x04, 0x00 if r.neutral_switch or r.clutch_switch else 0x04)  # manual: 1 = in gear
+        return {"drv_torque_pct": min(demand, 130.0), "act_torque_pct": act, "ref_torque_nm": cal.REF_TORQUE_NM,
+                "fric_torque_pct": fric / cal.REF_TORQUE_NM * 100.0, "aux_io": aux}
 
     # ------------------------------------------------------------------ keep-alive memory
     def export_kam(self) -> dict:

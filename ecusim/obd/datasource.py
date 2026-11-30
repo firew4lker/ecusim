@@ -36,6 +36,16 @@ def _diag_static(diag) -> dict:
     return data
 
 
+def tcm_snapshot(sim: "Simulator") -> dict | None:
+    """What the TCM answers on the diagnostic bus (None: no TCM fitted, it stays silent)."""
+    t = sim.tcm
+    if t is None:
+        return None
+    d = t.obd_values()
+    d["powered"] = sim.driver.ecu_powered
+    return d
+
+
 def diag_snapshot(sim: "Simulator") -> dict:
     e = sim.ecu
     d = e.obd_values(sim.readings)

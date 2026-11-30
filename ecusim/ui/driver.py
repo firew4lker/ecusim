@@ -180,7 +180,71 @@ class Shifter(QWidget):
         p.end()
 
 
+class Selector(QWidget):
+    """Automatic gearbox selector P R N D M with + / - for manual mode (tapping + or - in D also selects M)."""
+
+    selector_requested = Signal(str)
+    tip_requested = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.buttons: dict[str, QPushButton] = {}
+        for pos in "PRNDM":
+            b = QPushButton(pos)
+            b.setCheckable(True)
+            b.setFixedSize(38, 38)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            f = QFont(b.font())
+            f.setBold(True)
+            f.setPixelSize(16)
+            b.setFont(f)
+            b.clicked.connect(lambda _c, p=pos: self.selector_requested.emit(p))
+            self.buttons[pos] = b
+            lay.addWidget(b)
+        lay.addSpacing(10)
+        for txt, step in (("−", -1), ("+", +1)):
+            b = QPushButton(txt)
+            b.setFixedSize(34, 38)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setToolTip("Manual mode: one gear down / up (from D it switches to M)")
+            b.clicked.connect(lambda _c, s=step: self.tip_requested.emit(s))
+            lay.addWidget(b)
+        lay.addStretch(1)
+        self.gear_lbl = QLabel("P")
+        f = QFont(self.font())
+        f.setBold(True)
+        f.setPixelSize(20)
+        self.gear_lbl.setFont(f)
+        self.gear_lbl.setMinimumWidth(44)
+        self.gear_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.gear_lbl)
+        self.setToolTip("Keys: P R N D, + / - (manual mode), 1-6 in M. Leaving P needs the brake.")
+
+    def show_state(self, selector: str, label: str, refused: bool) -> None:
+        for pos, b in self.buttons.items():
+            b.setChecked(pos == selector)
+        self.gear_lbl.setText(label)
+        self.gear_lbl.setStyleSheet("color: #d33;" if refused else "")
+
+
 class DriverPanel(QWidget):
+    HELP_MANUAL = ("<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-6 R N gears · "
+                   "K hold to crank · H handbrake · L lights · [ ] hand throttle ∓5% · G release it · "
+                   "M sound</small>")
+    HELP_AUTO = ("<small><b>Keys:</b> W/↑ gas · S/↓ brake · P R N D selector (brake to leave P) · + / − manual "
+                 "mode, 1-6 gear in M · K hold to crank (P or N) · H handbrake · L lights · [ ] hand throttle ∓5% · "
+                 "G release it · M sound</small>")
+
+    def set_gearbox(self, gearbox: str) -> None:
+        """Manual: clutch and H-pattern shifter. Automatic: the selector instead."""
+        auto = gearbox == "automatic"
+        self.clutch.setVisible(not auto)
+        self.gear_box.setVisible(not auto)
+        self.sel_box.setVisible(auto)
+        self.help_lbl.setText(self.HELP_AUTO if auto else self.HELP_MANUAL)
+
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.key = KeySwitch()
@@ -240,6 +304,12 @@ class DriverPanel(QWidget):
         gear_box = QGroupBox("Gearbox")
         gl = QVBoxLayout(gear_box)
         gl.addWidget(self.shifter)
+        self.gear_box = gear_box
+        self.selector = Selector()
+        sel_box = QGroupBox("Automatic gearbox")
+        QVBoxLayout(sel_box).addWidget(self.selector)
+        self.sel_box = sel_box
+        sel_box.setVisible(False)
 
         sw_box = QGroupBox("Switches")
         sl = QGridLayout(sw_box)
@@ -250,16 +320,14 @@ class DriverPanel(QWidget):
         sl.addWidget(self.volume, 2, 1)
         sl.addWidget(self.sound_type, 3, 0, 1, 2)
 
-        help_lbl = QLabel(
-            "<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-6 R N gears · "
-            "K hold to crank · H handbrake · L lights · [ ] hand throttle ∓5% · G release it · "
-            "M sound</small>"
-        )
+        help_lbl = QLabel(self.HELP_MANUAL)
         help_lbl.setWordWrap(True)
+        self.help_lbl = help_lbl
 
         lay = QVBoxLayout(self)
         lay.addWidget(key_box)
         lay.addWidget(pedal_box, 1)
         lay.addWidget(gear_box)
+        lay.addWidget(sel_box)
         lay.addWidget(sw_box)
         lay.addWidget(help_lbl)

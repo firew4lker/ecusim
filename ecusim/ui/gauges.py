@@ -299,6 +299,15 @@ class InfoDisplay(QWidget):
         p.end()
 
 
+def gear_label(s: dict) -> str:
+    """What the cluster shows: N, R, 1-6 (manual); P, R, N, D3, M4 (automatic)."""
+    if s.get("automatic"):
+        sel = "PRNDM"[int(s.get("selector", 0)) % 5]
+        g = int(s.get("tcm_gear", 0))
+        return f"{sel}{g}" if sel in "DM" and g > 0 else sel
+    return {-1: "R", 0: "N"}.get(int(s["gear"]), str(int(s["gear"])))
+
+
 def coolant_fraction(ect: float) -> float:
     """Real clusters park the needle mid-scale across the normal band."""
     pts = [(40.0, 0.0), (75.0, 0.45), (80.0, 0.5), (105.0, 0.5), (112.0, 0.7), (125.0, 1.0)]
@@ -353,12 +362,18 @@ class Cluster(QWidget):
         self.speedo.set_value(abs(s["kmh"]) if powered else 0.0)
         self.temp.set_fraction(coolant_fraction(s["ect_c"]) if powered else 0.0)
         self.fuel.set_fraction(s["fuel_pct"] / 100.0 if powered else 0.0)
-        gear = {-1: "R", 0: "N"}.get(int(s["gear"]), str(int(s["gear"])))
-        self.info.gear = gear
+        auto = bool(s.get("automatic"))
+        self.info.gear = gear_label(s)
         self.info.odometer = s["odometer_km"]
         self.info.trip = s["trip_km"]
         self.info.ambient = s["ambient_c"]
-        if s["shift_refused"]:
+        if auto and s.get("selector_refused"):
+            self.info.message, self.info.message_color = "PRESS BRAKE TO SHIFT", AMBER
+        elif auto and s["key"] == 3 and not s["starter"]:
+            self.info.message, self.info.message_color = "SELECT P OR N TO START", AMBER
+        elif auto and s.get("tcm_limp"):
+            self.info.message, self.info.message_color = "GEARBOX FAULT", AMBER
+        elif s["shift_refused"]:
             self.info.message, self.info.message_color = "PRESS CLUTCH TO SHIFT", AMBER
         elif s["key"] == 3 and not s["starter"]:
             self.info.message, self.info.message_color = "PRESS CLUTCH TO START", AMBER

@@ -887,7 +887,7 @@ ecu/
 
 ---
 
-## 15. Automatic gearbox and transmission control module (planned, M8)
+## 15. Automatic gearbox and transmission control module (M8)
 
 **Goal:** the car can be set up with the 6-speed manual or a **6-speed automatic with a torque converter**,
 controlled by its own **transmission control module (TCM)**. The TCM is a second diagnostic module on the
@@ -993,7 +993,7 @@ level (slip in all gears, overheating), and trailer towing (Environment).
   slip, lock-up state, fluid temperature, line pressure) and a *Transmission* chart preset.
 - **Diagnostics / Monitors:** a module selector (ECM / TCM).
 
-### 15.11 Teaching scenarios (planned)
+### 15.11 Teaching scenarios
 Stall test (good converter vs slipping clutch); watching lock-up engage on a cruise (rpm drop, slip → 0);
 a slipping 3rd gear diagnosed from P0733 and its freeze frame; limp mode from a shift solenoid; overheating
 fluid while towing up a grade.

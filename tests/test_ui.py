@@ -249,6 +249,41 @@ def test_shifter_has_six_gears(app, win):
     assert asked == [6]
 
 
+def test_automatic_gearbox_in_the_ui(app, win):
+    ctl = win.ctl
+    vinfo = win.vinfo
+    vinfo.gearbox.setCurrentIndex(vinfo.gearbox.findData("automatic"))
+    ctl.set_key("on")
+    pump(app, 0.3)
+    vinfo._fit_gearbox()
+    assert ctl.gearbox == "manual" and "OFF" in vinfo.gearbox_state.text()  # only with the ignition off
+    ctl.set_key("off")
+    pump(app, 0.3)
+    vinfo._fit_gearbox()
+    assert wait_for(app, lambda: ctl.gearbox == "automatic", 2.0)
+    pump(app, 0.3)
+    d = win.driver
+    assert d.sel_box.isVisibleTo(win) and not d.gear_box.isVisibleTo(win) and not d.clutch.isVisibleTo(win)
+    ctl.set_key("on")
+    pump(app, 0.3)
+    QTest.keyClick(win, Qt.Key.Key_D)  # brake not pressed: the interlock keeps it in P
+    pump(app, 0.4)
+    assert ctl.current_sim.driver.selector == "P" and ctl.latest.get("selector_refused") == 1.0
+    assert win.cluster.info.message == "PRESS BRAKE TO SHIFT"
+    ctl.set_driver(brake=0.5)
+    pump(app, 0.2)
+    QTest.keyClick(win, Qt.Key.Key_D)
+    assert wait_for(app, lambda: ctl.current_sim.driver.selector == "D", 1.0)
+    pump(app, 0.3)
+    assert win.cluster.info.gear.startswith("D") and d.selector.buttons["D"].isChecked()
+    QTest.keyClick(win, Qt.Key.Key_Plus)  # tap +: manual mode
+    assert wait_for(app, lambda: ctl.current_sim.driver.selector == "M", 1.0)
+    win.diag.module.setCurrentIndex(1)
+    win.tabs.setCurrentWidget(win.diag)
+    win.diag.refresh()
+    assert "MIL" in win.diag.mil.text()
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731
