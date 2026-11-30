@@ -87,9 +87,23 @@ def main(argv: list[str] | None = None) -> int:
     # stopped, ECU memory saved). Skip PySide6's interpreter-exit teardown, which can double-delete
     # widgets and crash (seen with PySide6 6.12).
     ctl.shutdown()
+    hard_exit(ret)
+
+
+def hard_exit(code: int) -> None:
+    """End the process now, without any library teardown.
+
+    On Linux os._exit does that. On Windows it still runs every DLL's shutdown code after the other threads
+    are gone, and Qt's then crashes freeing their thread storage ("QThreadStorage: entry destroyed before
+    end of thread", access violation 0xC0000005). TerminateProcess skips it."""
     sys.stdout.flush()
     sys.stderr.flush()
-    os._exit(ret)
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code & 0xFFFFFFFF)
+    os._exit(code)
 
 
 if __name__ == "__main__":

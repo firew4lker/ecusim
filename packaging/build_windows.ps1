@@ -67,11 +67,16 @@ Invoke-Checked $venvPy @("-m", "PyInstaller", "--noconfirm", "--clean", "--log-l
 # 5. Smoke test: start the built program once without a window
 $built = Join-Path "dist" "ecusim$exe"
 $env:QT_QPA_PLATFORM = "offscreen"
+if ($onWindows) {
+    # The offscreen platform looks for fonts next to Qt (none are shipped); point it at the system's
+    $env:QT_QPA_FONTDIR = Join-Path $env:WINDIR "Fonts"
+}
 try {
     Invoke-Checked $built @("--version") "Running $built --version"
     Invoke-Checked $built @("--no-can", "--no-state", "--quit-after", "1") "Starting the built app"
 } finally {
     Remove-Item Env:QT_QPA_PLATFORM
+    Remove-Item Env:QT_QPA_FONTDIR -ErrorAction SilentlyContinue
 }
 Write-Host "Build OK:" -ForegroundColor Green
 Get-Item $built
