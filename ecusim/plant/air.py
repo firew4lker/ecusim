@@ -75,6 +75,31 @@ class AirPath:
         self.filter_restriction = 1.0  # multiplier on the air filter pressure drop
         self.throttle_stuck: float | None = None  # motor/gear fault: blade stuck at this opening
 
+    def _filter_pressure(self, baro_pa: float, cda: float, sqrt_rt: float, map_pa: float) -> float:
+        """Pressure between air filter and throttle: the filter's drop (k·W²) and the throttle flow W must
+        agree. Solved, not lagged from the previous step's flow: with a clogged filter at high flow the lagged
+        form overshoots and the flow flips between 0 and its maximum every step."""
+        k = self.spec.air_filter_k * self.filter_restriction
+        lo, hi = 0.5 * baro_pa, baro_pa
+        if k <= 0.0 or cda <= 0.0:
+            return hi
+
+        def g(pu: float) -> float:  # increasing in pu: more upstream pressure, more flow, more drop
+            w = cda * pu / sqrt_rt * psi(min(map_pa / pu, 1.0))
+            return pu - baro_pa + k * w * w
+
+        if g(lo) >= 0.0:
+            return lo
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            if g(mid) > 0.0:
+                hi = mid
+            else:
+                lo = mid
+            if hi - lo < 1.0:
+                break
+        return 0.5 * (lo + hi)
+
     def step(
         self,
         dt: float,
@@ -92,11 +117,11 @@ class AirPath:
         else:
             self.throttle += (clamp(throttle_target, 0.0, 1.0) - self.throttle) * lowpass_alpha(dt, s.throttle_tau_s)
 
-        p_up = max(baro_pa - s.air_filter_k * self.filter_restriction * self.throttle_flow ** 2, 0.5 * baro_pa)
-        self.p_up_pa = p_up
-        cda = throttle_cda(s, self.throttle) - s.throttle_cda_rest_m2 * self.throttle_deposit
+        cda = max(throttle_cda(s, self.throttle) - s.throttle_cda_rest_m2 * self.throttle_deposit, 0.0)
         sqrt_rt = math.sqrt(R_AIR * t_up_k)
-        c_thr = max(cda, 0.0) * p_up / sqrt_rt
+        p_up = self._filter_pressure(baro_pa, cda, sqrt_rt, self.map_pa)
+        self.p_up_pa = p_up
+        c_thr = cda * p_up / sqrt_rt
         c_leak = self.vacuum_leak_cda_m2 * baro_pa / sqrt_rt
         k_cyl = ve * s.displacement_m3 * (rpm / 120.0) / (R_AIR * t_charge_k)
         p0 = s.residual_p0_pa
