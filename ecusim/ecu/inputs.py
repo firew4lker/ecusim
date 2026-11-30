@@ -99,7 +99,6 @@ class InputProcessor:
         self.coil_cut = [False] * 4
         self.ect_stuck_ref: float | None = None
         self.ect_stuck_t = 0.0
-        self.maf_verified_t = 1e9  # seconds since the MAF last agreed with the throttle model
         self.ect_model: float | None = None  # modelled coolant temperature (failsafe and plausibility)
         self.dead_cyl = [False] * 4
         self.fuel_used_g = 0.0
@@ -127,6 +126,7 @@ class InputProcessor:
         # With the throttle choked (pressure ratio < 0.6) the throttle-body model depends only on the
         # throttle angle, so it can referee between the MAF and the MAP.
         maf_suspect = False
+        maf_confirmed = False  # the throttle-body model vouches for the MAF in this very step
         # The throttle model can only referee if both TPS tracks agree closely. A gain error grows with the
         # opening, so the tolerance does too: 0.04 V plus 5 % of the opening's voltage span.
         opening_ab = clamp((tf.v_to_tps_a(r.tps_a_v) + tf.v_to_tps_b(r.tps_b_v)) / 2.0, 0.0, 1.0)
@@ -143,13 +143,13 @@ class InputProcessor:
                 maf_suspect = ratio < 0.8 or ratio > 1.25
                 k["maf_rat"].update(dt, maf_suspect, rep)
                 if not maf_suspect:
-                    self.maf_verified_t = 0.0
-        self.maf_verified_t += dt
-        # MAP plausibility against the MAF-based prediction: part load only (near full load MAP sits at baro and
-        # a MAF that under-reads with flow, e.g. a dirty one, would get the MAP blamed)
+                    maf_confirmed = True
+        # MAP plausibility (P0106): two out of three at the same moment. The MAP is judged against the MAF only
+        # while the throttle model confirms the MAF right now. A verification from earlier, at another operating
+        # point, proves nothing: a dirty MAF is right at low flow and under-reads at high flow, and the MAP
+        # would get the blame. When the throttle model can't referee (unchoked, transients), nobody is blamed.
         if running and not maf_bad and not map_bad and r.rpm > 700.0 and abs(ecm._dmap) < 5.0 \
-                and ecm.pedal_pct < cal.PE_ENTER_PEDAL \
-                and not maf_suspect and not k["maf_rat"].active and self.maf_verified_t < 60.0:
+                and maf_confirmed and not k["maf_rat"].active:
             iat = r.iat_c if 0.1 < r.iat_v < 4.9 else 25.0
             k_cyl = cal.VE_NOMINAL(r.rpm) * cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * (iat + 273.15 + 15.0))
             pred = (6000.0 + r.maf_gps / 1000.0 / k_cyl) / 1000.0
