@@ -284,6 +284,26 @@ def test_automatic_gearbox_in_the_ui(app, win):
     assert "MIL" in win.diag.mil.text()
 
 
+def test_diagnostics_tab_is_fast_while_mode06_changes(app, win):
+    """At idle the misfire counters change all the time; the Mode 06 table once took ~120 ms per refresh."""
+    diag = win.diag
+    win.tabs.setCurrentWidget(diag)
+    pump(app, 0.3)
+    m06 = dict(win.ctl.latest_diag["mode06"])
+    assert len(m06) > 10
+    times = []
+    for i in range(12):
+        mid = 0xA1 + i % 4  # misfire counts of cylinder 1-4: change the value bytes
+        raw = bytearray(m06[mid])
+        raw[3:5] = (100 + i).to_bytes(2, "big")
+        m06[mid] = bytes(raw)
+        t0 = time.perf_counter()
+        diag._show_mode06(m06)
+        times.append(time.perf_counter() - t0)
+    assert sorted(times)[6] < 0.03, times
+    assert diag.m06.item(0, 3) is not None
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731

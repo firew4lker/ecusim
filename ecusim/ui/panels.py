@@ -46,6 +46,15 @@ def _fmt(v: object) -> str:
     return str(v)
 
 
+def _set_text(table: QTableWidget, row: int, col: int, text: str, mono: bool = False) -> None:
+    """Change a cell's text in place (creating the item only once): far cheaper than a new item per refresh."""
+    it = table.item(row, col)
+    if it is None:
+        table.setItem(row, col, _item(text, mono=mono))
+    elif it.text() != text:
+        it.setText(text)
+
+
 def _item(text: str, mono: bool = False, align_right: bool = False) -> QTableWidgetItem:
     it = QTableWidgetItem(text)
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
@@ -718,7 +727,15 @@ class DiagnosticsPanel(QWidget):
         self.m06 = QTableWidget(0, 7)
         self.m06.setHorizontalHeaderLabels(["MID", "TID", "Unit", "Value", "Min", "Max", "Result"])
         self.m06.verticalHeader().setVisible(False)
-        self.m06.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        # Fixed widths from the font: "resize to contents" re-measured every row on each update, and the misfire
+        # counters change all the time at idle, so each refresh took ~120 ms and the window stuttered
+        fm = self.m06.fontMetrics()
+        hdr = self.m06.horizontalHeader()
+        for col, sample in enumerate(("MID ", "TID ", "counts/rev ", "-0000.000 ", "-0000.000 ", "-0000.000 ")):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self.m06.setColumnWidth(col, fm.horizontalAdvance(sample) + 18)
+        hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self._codes_key = None
 
         dbox = QGroupBox("Diagnostic trouble codes")
         QVBoxLayout(dbox).addWidget(self.dtcs)
@@ -776,13 +793,10 @@ class DiagnosticsPanel(QWidget):
         perm = set(d.get("dtc_permanent", ()))
         ff = d.get("freeze_frame")
         codes = sorted(conf | pend | perm)
-        self.dtcs.setRowCount(len(codes))
-        for row, c in enumerate(codes):
-            self.dtcs.setItem(row, 0, _item(c, mono=True))
-            self.dtcs.setItem(row, 1, _item(describe(c)))
-            for col, s in ((2, pend), (3, conf), (4, perm)):
-                self.dtcs.setItem(row, col, _item("●" if c in s else ""))
-            self.dtcs.setItem(row, 5, _item("●" if ff and ff[0] == c else ""))
+        ckey = (tuple(sorted(conf)), tuple(sorted(pend)), tuple(sorted(perm)), ff[0] if ff else None)
+        if ckey != self._codes_key:
+            self._codes_key = ckey
+            self._fill_codes(codes, conf, pend, perm, ff)
         key = (ff[0], id(ff[1])) if ff else None
         if key != self._ff_key:
             self._ff_key = key
@@ -817,13 +831,10 @@ class DiagnosticsPanel(QWidget):
         perm = set(d.get("dtc_permanent", ()))
         ff = d.get("freeze_frame")
         codes = sorted(conf | pend | perm)
-        self.dtcs.setRowCount(len(codes))
-        for row, c in enumerate(codes):
-            self.dtcs.setItem(row, 0, _item(c, mono=True))
-            self.dtcs.setItem(row, 1, _item(describe(c)))
-            for col, s in ((2, pend), (3, conf), (4, perm)):
-                self.dtcs.setItem(row, col, _item("●" if c in s else ""))
-            self.dtcs.setItem(row, 5, _item("●" if ff and ff[0] == c else ""))
+        ckey = (tuple(sorted(conf)), tuple(sorted(pend)), tuple(sorted(perm)), ff[0] if ff else None)
+        if ckey != self._codes_key:
+            self._codes_key = ckey
+            self._fill_codes(codes, conf, pend, perm, ff)
         key = (ff[0], id(ff[1]), id(self._freeze_pids)) if ff else None
         if key != self._ff_key:
             self._ff_key = key
@@ -846,16 +857,34 @@ class DiagnosticsPanel(QWidget):
             if not ff:
                 self.ff.setRowCount(0)
 
+    def _fill_codes(self, codes, conf, pend, perm, ff) -> None:
+        self.dtcs.setUpdatesEnabled(False)
+        try:
+            self.dtcs.setRowCount(len(codes))
+            for row, c in enumerate(codes):
+                _set_text(self.dtcs, row, 0, c, mono=True)
+                _set_text(self.dtcs, row, 1, describe(c))
+                for col, s in ((2, pend), (3, conf), (4, perm)):
+                    _set_text(self.dtcs, row, col, "●" if c in s else "")
+                _set_text(self.dtcs, row, 5, "●" if ff and ff[0] == c else "")
+        finally:
+            self.dtcs.setUpdatesEnabled(True)
+
     def _show_mode06(self, m06: dict) -> None:
         mkey = tuple(sorted((k, v) for k, v in m06.items()))
         if mkey != self._m06_key:
             self._m06_key = mkey
             rows = _mode06_rows(m06)
-            self.m06.setRowCount(len(rows))
-            for row, (mid, tid, _uas, unit, v, lo, hi) in enumerate(rows):
-                result = "—" if lo == hi == 0 else ("PASS" if lo <= v <= hi else "FAIL")
-                for col, txt in enumerate((f"{mid:02X}", f"{tid:02X}", unit, f"{v:g}", f"{lo:g}", f"{hi:g}", result)):
-                    self.m06.setItem(row, col, _item(txt, mono=col < 2))
+            self.m06.setUpdatesEnabled(False)
+            try:
+                self.m06.setRowCount(len(rows))
+                for row, (mid, tid, _uas, unit, v, lo, hi) in enumerate(rows):
+                    result = "—" if lo == hi == 0 else ("PASS" if lo <= v <= hi else "FAIL")
+                    for col, txt in enumerate((f"{mid:02X}", f"{tid:02X}", unit, f"{v:g}", f"{lo:g}", f"{hi:g}",
+                                               result)):
+                        _set_text(self.m06, row, col, txt, mono=col < 2)
+            finally:
+                self.m06.setUpdatesEnabled(True)
 
 
 class MonitorsPanel(QWidget):
