@@ -70,7 +70,7 @@ packaging/appimage/build.sh                          # dist/ECU_Simulator-<versi
 
 ```bash
 cd packaging/arch
-./build.sh -si        # builds ecusim-0.1.0-1-any.pkg.tar.zst, installs dependencies and the package
+./build.sh -si        # builds ecusim-0.1.1-1-any.pkg.tar.zst, installs dependencies and the package
 ```
 
 The package uses the system Python, `pyside6`, `python-can` and friends from the official repositories,
