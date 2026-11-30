@@ -187,6 +187,29 @@ def test_engine_sound_switch(app, tmp_path):
         w.close()
 
 
+def test_can_trace_refresh_is_fast_when_full(app, win):
+    """A full trace (fast ELM327 polling) once took ~3 s per refresh and froze the window."""
+    from ecusim.obd.can_transport import TraceEntry
+
+    now = time.monotonic()
+    for i in range(2000):
+        win.ctl.elm.trace.append(TraceEntry(now + i * 0.001, "tx" if i % 2 else "rx", 0x7E8 if i % 2 else 0x7DF,
+                                            False, bytes([0x04, 0x41, 0x0C, i % 256, 0x20, 0xAA, 0xAA, 0xAA])))
+    win.tabs.setCurrentWidget(win.can)
+    t0 = time.perf_counter()
+    win.can.refresh()
+    first = time.perf_counter() - t0
+    win.ctl.elm.trace.append(TraceEntry(now + 3.0, "rx", 0x7DF, False, bytes(8)))
+    t0 = time.perf_counter()
+    win.can.refresh()
+    second = time.perf_counter() - t0
+    assert win.can.trace.rowCount() == 200
+    assert first < 0.2 and second < 0.2, (first, second)
+    t0 = time.perf_counter()
+    win.can.refresh()  # nothing new: no work
+    assert time.perf_counter() - t0 < 0.01
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731

@@ -8,7 +8,7 @@ from collections import deque
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -310,10 +310,20 @@ class CanPanel(QWidget):
         self.trace = QTableWidget(0, 5)
         self.trace.setHorizontalHeaderLabels(["Time", "Dir", "ID", "Data", "ISO-TP"])
         self.trace.verticalHeader().setVisible(False)
+        # Fixed widths from the font (the content has a known shape). ResizeToContents re-measured every row on
+        # each cell change: refilling 200 rows took seconds and froze the window under heavy (ELM327) traffic.
         hdr = self.trace.horizontalHeader()
-        for col in range(4):
-            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        fm = self.trace.fontMetrics()
+        mono_fm = QFontMetrics(MONO)
+        widths = [mono_fm.horizontalAdvance("99999.999") + 16, fm.horizontalAdvance("RX ELM") + 24,
+                  mono_fm.horizontalAdvance("18DAF110") + 16, mono_fm.horizontalAdvance("00 " * 8) + 16]
+        for col, w in enumerate(widths):
+            hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+            self.trace.setColumnWidth(col, w)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.trace.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.trace.verticalHeader().setDefaultSectionSize(mono_fm.height() + 6)
+        self._trace_key = None
         self.trace_pause = QCheckBox("Pause trace")
         tb = QHBoxLayout()
         tb.addWidget(self.trace_pause)
@@ -385,14 +395,22 @@ class CanPanel(QWidget):
         rows = [(e, "") for e in (srv.trace if srv is not None else [])]
         rows += [(e, " ELM") for e in self.ctl.elm.trace]
         rows = sorted(rows, key=lambda r: r[0].t)[-200:]
-        self.trace.setRowCount(len(rows))
-        t0 = rows[0][0].t if rows else 0.0
-        for i, (e, tag) in enumerate(rows):
-            self.trace.setItem(i, 0, _item(f"{e.t - t0:9.3f}", mono=True))
-            self.trace.setItem(i, 1, _item(e.direction.upper() + tag))
-            self.trace.setItem(i, 2, _item(f"{e.arb_id:X}", mono=True))
-            self.trace.setItem(i, 3, _item(e.data.hex(" ").upper(), mono=True))
-            self.trace.setItem(i, 4, _item(describe_frame(e.data), mono=True))
+        key = (len(rows), rows[-1][0].t if rows else 0.0)
+        if key == self._trace_key:
+            return  # nothing new
+        self._trace_key = key
+        self.trace.setUpdatesEnabled(False)
+        try:
+            self.trace.setRowCount(len(rows))
+            t0 = rows[0][0].t if rows else 0.0
+            for i, (e, tag) in enumerate(rows):
+                self.trace.setItem(i, 0, _item(f"{e.t - t0:9.3f}", mono=True))
+                self.trace.setItem(i, 1, _item(e.direction.upper() + tag))
+                self.trace.setItem(i, 2, _item(f"{e.arb_id:X}", mono=True))
+                self.trace.setItem(i, 3, _item(e.data.hex(" ").upper(), mono=True))
+                self.trace.setItem(i, 4, _item(describe_frame(e.data), mono=True))
+        finally:
+            self.trace.setUpdatesEnabled(True)
         self.trace.scrollToBottom()
 
 
@@ -719,6 +737,7 @@ class MonitorsPanel(QWidget):
             hdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self._combos: dict[str, QComboBox] = {}
+        self._shown = None  # last data shown: skip refreshes that would change nothing
         note = QLabel("Readiness can follow the real drive-cycle logic (<b>auto</b>) or be forced for testing "
                       "scan tools' readiness / emissions-inspection screens.")
         note.setWordWrap(True)
@@ -737,6 +756,17 @@ class MonitorsPanel(QWidget):
                 cb.currentTextChanged.connect(lambda t, k=m[0]: self.ctl.set_monitor_force(k, t))
                 self.table.setCellWidget(row, 5, cb)
                 self._combos[m[0]] = cb
+        shown = tuple(tuple(m) for m in mons)
+        if shown == self._shown:
+            return
+        self._shown = shown
+        self.table.setUpdatesEnabled(False)
+        try:
+            self._fill(mons)
+        finally:
+            self.table.setUpdatesEnabled(True)
+
+    def _fill(self, mons) -> None:
         ok = QColor(60, 180, 90)
         bad = QColor(220, 140, 30)
         for row, (key, name, cont, _sup, ready, enabled, ready_cycle, force, hint) in enumerate(mons):
