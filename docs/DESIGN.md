@@ -874,13 +874,132 @@ ecu/
 | M5 | Fault catalogue + presets, EVAP, catalyst and O2 monitors, drive-cycle helper | All fault scenario tests pass |
 | M6 | Hardware validation on Linux, Windows and macOS with CANable and PCAN; packaging | Real scan tools work on all 3 OSes |
 | M7 | ELM327 adapter emulation (§7.7): TCP, pty, serial, Bluetooth, each switchable | python-OBD works over TCP and pty; an Android app works over Wi-Fi and Bluetooth; a Windows app works through com0com |
+| M8 | Automatic gearbox with torque converter and TCM as a second diagnostic module (§15) | Stall test, shifts, lock-up and creep tests pass; scan tools and the ELM327 emulation see both modules; every transmission fault sets its codes |
 
 ---
 
 ## 14. Open items / future
 - UDS (ISO 14229) on the same ISO-TP stack: `0x10`, `0x22` (VIN `F190`, pulse width, VVT and other internal values), `0x19`, `0x14`, `0x3E`, `0x27` with a simulated seed/key.
-- Optional second ECU (TCM / ABS) to test tools that scan multiple modules.
-- Automatic gearbox variant.
+- A third module (ABS) for tools that scan several modules (the TCM arrives with M8, §15).
 - Replaying recorded real-car logs to tune the calibration tables.
 - Gamepad, wheel and pedal input.
 - BLE (Bluetooth Low Energy) ELM327 emulation, for iPhone apps that only support BLE adapters.
+
+---
+
+## 15. Automatic gearbox and transmission control module (planned, M8)
+
+**Goal:** the car can be set up with the 6-speed manual or a **6-speed automatic with a torque converter**,
+controlled by its own **transmission control module (TCM)**. The TCM is a second diagnostic module on the
+bus, as in a real car, so scan tools find two modules, each with its own codes.
+
+### 15.1 Choosing the gearbox
+- *Vehicle info* tab: **Gearbox: 6-speed manual / 6-speed automatic**. It is part of the car, so it can only be
+  changed with the key off; saved in `config.json`. Default: manual (everything in §1–14 stays true).
+- Command line: `--gearbox manual|automatic`.
+
+### 15.2 Torque converter (plant)
+Pump on the crankshaft, turbine on the gearbox input, capacity factor model:
+- Pump torque `T_p = (n_p / K(SR))²` with `n_p` in rpm and `K` in rpm/√Nm; speed ratio `SR = n_t / n_p`.
+- Turbine torque `T_t = TR(SR) · T_p`: torque ratio **2.0 at stall**, falling linearly to **1.0 at the coupling
+  point SR ≈ 0.85**; above it the converter is a fluid coupling.
+- **K ≈ 200 rpm/√Nm** at stall, so a **stall test** (brake held, full throttle in D) settles at **≈ 2,400 rpm**.
+- **Creep:** in D at idle the converter loads the engine ~10–15 Nm and pushes the car at walking pace with
+  the brake released.
+- **Lock-up clutch** (TCC) in parallel: capacity commanded by the TCM; slipping (≈ 50 rpm, controlled) or
+  fully applied. Engaged from 3rd/4th above ≈ 50–60 km/h at light load, released for kickdown and braking.
+- Slip power (pump − turbine speed × torque) heats the fluid (§15.6).
+
+### 15.3 Gearbox (plant)
+- 6 forward ratios **4.15 · 2.37 · 1.56 · 1.16 · 0.86 · 0.69**, R 3.39, final drive 3.75: 100 km/h in 6th
+  locked ≈ 2,200 rpm, close to the manual's 6th.
+- **Clutch-to-clutch shifts** in two phases, ≈ 0.4 s at light throttle to ≈ 0.25 s at full: *torque phase*
+  (torque moves from the off-going to the on-coming clutch) then *inertia phase* (engine speed moves to the new
+  gear). During the inertia phase the TCM asks the ECM for a **torque reduction**, done with spark retard;
+  visible in live data as a spark dip on every shift.
+- A slipping clutch (fault) stretches the inertia phase and lets the engine flare; the measured gear ratio is
+  wrong while it slips.
+- Parking pawl in P: locks the output below ≈ 5 km/h (ratchets above).
+
+### 15.4 TCM logic
+- **Selector P R N D M** with **+/−** in M (manual mode). Shift interlock: leaving P needs the brake. The
+  starter only cranks in P or N (range sensor).
+- **Shift schedule:** up/downshift speed as a function of pedal (economy at light pedal, late shifts at full
+  pedal), with hysteresis; **kickdown** above ≈ 90 % pedal; coast downshifts when braking; no upshift while
+  the wheels are being braked hard.
+- **Manual mode:** holds the gear; refuses a downshift that would over-rev; shifts up itself at the rev limiter.
+- **Lock-up control** (§15.2) and **N→D engagement** (a soft clunk: torque ramps over ≈ 0.3 s).
+- **Failsafes / limp:** with a failed shift solenoid or speed sensor: fixed 3rd gear (or the gear it is stuck in),
+  no lock-up, MIL via the ECM.
+- Talks to the ECM over a simulated powertrain bus: torque reduction request, engine speed and torque,
+  pedal, TCC state. Not on the diagnostic CAN (that only carries diagnostics, as on a real car's OBD port
+  behind a gateway).
+
+### 15.5 Engine side (ECM)
+- Idle-speed control sees the converter's load in D (feed-forward on N→D and D→N, idle-up while the A/C
+  and D load add up), so the idle dips slightly and recovers on engagement.
+- Torque reduction on request (spark retard, then fuel cut for large requests).
+- New Mode 01 PIDs (both gearboxes): **61** driver's demand torque %, **62** actual engine torque %,
+  **63** engine reference torque (Nm), **8E** engine friction torque %. **65** auxiliary input/output status:
+  "automatic transmission in neutral/drive" or "manual transmission in neutral/gear".
+- **P0700** "TCM requested MIL": the ECM stores it when the TCM has a confirmed emission-related code and
+  lights the MIL, as on real cars.
+
+### 15.6 Fluid temperature
+Warms with the engine (cooler in the radiator) plus converter and clutch slip power; cooled with road speed.
+Normal 70–95 °C; towing or a long climb in a low gear with the converter unlocked can reach 120 °C+, where the
+TCM locks the converter earlier and above 130 °C sets **P0218** (fluid over temperature). New environment
+setting: **trailer mass** (0–1,500 kg).
+
+### 15.7 TCM on the diagnostic bus
+| | 11-bit | 29-bit |
+|---|---|---|
+| Functional request (both modules answer) | `0x7DF` | `0x18DB33F1` |
+| TCM physical request / response | `0x7E1` / `0x7E9` | `0x18DA18F1` / `0x18DAF118` |
+
+- `EcuCanServer` gets one ISO-TP link and one response ID per module; a functional request gets an answer
+  from each module (the TCM a few ms after the ECM, as real modules are not simultaneous).
+- **TCM generic OBD:** Mode 01: supported-PID bitmaps, **01** (its own MIL request / DTC count; comprehensive
+  component monitor), **A4** transmission actual gear and actual gear ratio. Modes **03 / 07 / 0A** its codes,
+  **04** clears its codes, **02** freeze frame (gear, speed, TFT, engine speed and load at the fault), **09**
+  CALID / CVN / ECU name "TCM-AT6".
+- The **ELM327 emulation** forwards both answers: with headers on one line per frame (`7E8 …`, `7E9 …`), with
+  headers off both responses in turn, as a real ELM327 prints them; `ATSH7E1` talks to the TCM alone.
+- Fluid temperature, turbine and output speed, slip and solenoid states are not generic OBD (manufacturer
+  Mode 22 on real cars); the simulator shows them in its own live data and charts.
+
+### 15.8 Transmission codes
+| Code | Meaning | Set by |
+|---|---|---|
+| P0705 | Range sensor circuit | selector position implausible |
+| P0711 / P0712 / P0713 | Fluid temperature sensor range / low / high | sensor faults |
+| P0715 | Input (turbine) speed sensor | sensor fault, implausible vs engine speed with TCC locked |
+| P0720 | Output speed sensor | sensor fault, implausible vs vehicle speed |
+| P0730, P0731–P0736 | Incorrect gear ratio (any / 1st–6th) | measured ratio ≠ commanded after the shift settles |
+| P0741 / P0742 | Converter clutch stuck off / on | slip too high when commanded locked / too low when released |
+| P0750 / P0755 / P0760 / P0765 | Shift solenoid A / B / C / D | solenoid circuit fault (limp mode) |
+| P0218 | Fluid over temperature | > 130 °C for 10 s |
+| P0700 (ECM) | TCM requested MIL | any confirmed emission-related TCM code |
+
+### 15.9 Faults to inject
+Slipping clutch in a chosen gear (severity), converter clutch stuck off / stuck on, shift solenoid A–D stuck
+(limp), input / output speed sensor (open, noisy), fluid temperature sensor (open, short, offset), low fluid
+level (slip in all gears, overheating), and trailer towing (Environment).
+
+### 15.10 User interface
+- **Driver panel (automatic):** the clutch pedal is replaced by the selector **P R N D M** and **+ / −**;
+  keys **P R N D M**, **+ / −** (and **1–6** to pick a gear in M). The cluster shows `P`, `R`, `N`, `D4`, `M3`.
+- **Live data / charts:** TCM values (selector, commanded and actual gear, turbine and output speed, converter
+  slip, lock-up state, fluid temperature, line pressure) and a *Transmission* chart preset.
+- **Diagnostics / Monitors:** a module selector (ECM / TCM).
+
+### 15.11 Teaching scenarios (planned)
+Stall test (good converter vs slipping clutch); watching lock-up engage on a cruise (rpm drop, slip → 0);
+a slipping 3rd gear diagnosed from P0733 and its freeze frame; limp mode from a shift solenoid; overheating
+fluid while towing up a grade.
+
+### 15.12 Verification
+Unit tests for the converter curves (stall speed 2,300–2,500 rpm at full throttle, creep speed, coupling
+point), shift sequence and timing, kickdown, lock-up engage/release, torque reduction; OBD tests with two
+responders (functional and physical, 11- and 29-bit, multi-frame from both); ELM327 with headers on/off;
+every transmission fault in the fault sweep with the expected codes; python-OBD lists both modules' codes.
