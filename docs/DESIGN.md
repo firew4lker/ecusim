@@ -875,6 +875,7 @@ ecu/
 | M6 | Hardware validation on Linux, Windows and macOS with CANable and PCAN; packaging | Real scan tools work on all 3 OSes |
 | M7 | ELM327 adapter emulation (§7.7): TCP, pty, serial, Bluetooth, each switchable | python-OBD works over TCP and pty; an Android app works over Wi-Fi and Bluetooth; a Windows app works through com0com |
 | M8 | Automatic gearbox with torque converter and TCM as a second diagnostic module (§15) | Stall test, shifts, lock-up and creep tests pass; scan tools and the ELM327 emulation see both modules; every transmission fault sets its codes |
+| M9 | Selectable engine: 1.6 L or 2.0 L, each with its own ECU calibration (§16) | The 1.6 results are unchanged; the 2.0 passes the start, idle, full-load and stall tests; every fault sets its codes on both engines with both gearboxes |
 
 ---
 
@@ -1003,3 +1004,73 @@ Unit tests for the converter curves (stall speed 2,300–2,500 rpm at full throt
 point), shift sequence and timing, kickdown, lock-up engage/release, torque reduction; OBD tests with two
 responders (functional and physical, 11- and 29-bit, multi-frame from both); ELM327 with headers on/off;
 every transmission fault in the fault sweep with the expected codes; python-OBD lists both modules' codes.
+
+---
+
+## 16. Selectable engine (M9)
+
+**Goal:** the car can be built with the **1.6 L** (everything in §1–15) or a **2.0 L** version of the same
+engine family: same layout (4 cylinders, DOHC, port injection, same sensors and diagnostics), more torque. The
+6-speed gearboxes do not need the bigger engine; it is a choice of performance, like on a real model range.
+
+### 16.1 Choosing the engine
+- *Vehicle info* tab: **Engine: 1.6 L / 2.0 L** with a **Fit engine** button, next to the gearbox. Key off only;
+  saved in `config.json` (`"vehicle": {"engine": "1.6", "gearbox": ...}`). Default 1.6.
+- Command line: `--engine 1.6|2.0`.
+- Fitting the other engine also fits **its ECU calibration**, as a dealer reflash would: the ECM's codes,
+  freeze frames, learned values (fuel trims, idle learning) and readiness are cleared. Readiness then has to be
+  earned again with a drive cycle, a teaching point of its own. The TCM keeps its codes.
+
+### 16.2 The two engines
+| | 1.6 L | 2.0 L |
+|---|---|---|
+| Displacement | 1,598 cc | 1,999 cc |
+| Peak torque (PID 63 reference) | ≈ 158 Nm | ≈ 196 Nm |
+| Peak power | ≈ 92 kW (125 hp) | ≈ 112 kW (152 hp) |
+| Throttle body | 52 mm | 58 mm |
+| Intake manifold | 2.5 L | 3.0 L |
+| Injectors (at 300 kPa) | 2.75 mg/ms | 3.45 mg/ms |
+| Rotating inertia | 0.15 kg·m² | 0.18 kg·m² |
+| Coolant / oil heat capacity | 24 / 8 kJ/K | 27 / 9 kJ/K |
+| Catalyst oxygen storage | 0.6 g | 0.75 g |
+| Rev limiter (cut / resume) | 6,700 / 6,600 rpm | 6,500 / 6,400 rpm (longer stroke) |
+| Clutch capacity (manual) | 250 Nm | 300 Nm |
+| Converter K at stall (automatic) | 200 rpm/√Nm | 180 rpm/√Nm (stall ≈ 2,450 rpm) |
+| Calibration ID | `SIM16DOHC-E0101` | `SIM20DOHC-E0101` |
+| Default VIN (engine code, positions 5–7) | `1SMEC16D…` | `1SMEC20D…` |
+
+Shared by both: VE and MBT shapes (same head design), friction curve, starter, fuel system pressure, sensor
+types, gear ratios and final drive, idle speeds, all diagnostic thresholds that are relative (load, trims,
+misfire %, catalyst index). The CVN differs because it is computed from the calibration (§7.5).
+
+### 16.3 Calibration as data
+Today the ECU calibration is module constants (`ecusim/ecu/cal.py`, ~90 names) and the plant has one
+`EngineSpec`. M9 turns both into **per-variant data**:
+- `calib/engines.py` holds the variants: the 1.6 values are the base, and a variant is the base plus a short
+  list of overrides (the table above). One place to read what differs; a 1.8 L later is one more entry.
+- The plant gets `replace(SPEC, **overrides)`; it already takes its spec as an argument.
+- The ECM, its fuel, spark, air and input modules read `self.cal` instead of the module, built from the
+  variant when the ECM is created. Values that follow from others are computed, not repeated
+  (full cylinder charge from displacement, reference and indicated torque from the torque curve).
+- Two simulators with different engines can therefore live in one process (tests, and the UI replacing the
+  car when the engine is changed).
+- Sensor transfer functions and the TCM calibration stay shared.
+
+### 16.4 Things the bigger engine changes on purpose
+- **MAF range:** the same 150 g/s sensor fits. Peak airflow at full load is ≈ 120 g/s warm (4.2 V) and
+  ≈ 145 g/s at −20 °C (4.5 V), below the 4.8 V *circuit high* limit (the 1.6: 96 / 115 g/s). A test keeps it so.
+- **Idle air:** the feed-forward airflow (`IDLE_FF_GPS`, cat-heating and dashpot air) scales with friction
+  (≈ +20 %); the idle PI gains stay.
+- **Converter:** a tighter converter (lower K) keeps the stall speed near the 1.6's, as a real converter is
+  matched to its engine; gear-clutch capacity is checked against the 2.0's turbine torque.
+- **Torque PIDs:** 61/62/8E are percentages of the new reference torque; PID 63 reports ≈ 196 Nm.
+- **Window title, cluster and docs:** "1.6 DOHC" becomes the fitted engine's name.
+
+### 16.5 Verification
+- The 1.6 stays the reference: every existing test and the fault sweep must give the same results unchanged.
+- 2.0 tests: cold and warm start; idle 750 ± 50 rpm with stable trims; full-load torque 190–200 Nm and
+  no MAF code at −20 °C full throttle (MAF below 4.7 V); rev limiter at 6,500 rpm; stall test 2,300–2,600 rpm; 0–100 km/h
+  quicker than the 1.6 with both gearboxes.
+- Fault sweep on the 2.0 with the manual and with the automatic: every fault sets its expected codes.
+- OBD: CALID, CVN and PID 63 follow the fitted engine; changing the engine with the key off clears the
+  ECM's codes and readiness, and is refused with the key on.
