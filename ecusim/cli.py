@@ -13,6 +13,12 @@ import sys
 
 
 def main(argv: list[str] | None = None) -> int:
+    # A hard crash in native code (Qt, a driver, ctypes) would otherwise end the program without a trace;
+    # this prints the Python stack of every thread first (on Windows also for access violations).
+    if sys.stderr is not None:
+        import faulthandler
+
+        faulthandler.enable()
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("--version", "-V"):
         from . import __version__

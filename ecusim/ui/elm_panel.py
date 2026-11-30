@@ -101,8 +101,8 @@ class ElmPanel(QWidget):
         self.ser_port.setEditable(True)
         self.ser_refresh = QPushButton("Rescan")
         self.ser_refresh.clicked.connect(self._scan_ports)
-        self._scan_ports()
         self.ser_port.setCurrentText(s["serial"]["port"])
+        self._ports_scanned = False  # listed when the tab is first shown: it calls into the OS (SetupAPI on Windows)
         self.ser_baud = QComboBox()
         self.ser_baud.setEditable(True)
         self.ser_baud.addItems(["9600", "38400", "57600", "115200", "230400", "500000"])
@@ -262,6 +262,12 @@ class ElmPanel(QWidget):
             self.dev_state.setText(msg)
 
     # ------------------------------------------------------------------ actions
+    def showEvent(self, ev) -> None:  # noqa: N802
+        if not self._ports_scanned:
+            self._ports_scanned = True
+            self._scan_ports()
+        super().showEvent(ev)
+
     def _scan_ports(self) -> None:
         current = self.ser_port.currentText()
         self.ser_port.clear()
