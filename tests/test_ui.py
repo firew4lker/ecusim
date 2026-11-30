@@ -255,3 +255,34 @@ def test_hand_throttle_holds_gas(app, win):
     QTest.keyClick(win, Qt.Key.Key_G)
     assert win.driver.hand.value() == 0
     assert wait_for(app, lambda: sim_pedal() == 0.0, 1.0)  # exactly zero, not a float residue
+
+
+def test_windows_terminate_process_keeps_the_64_bit_handle():
+    """ctypes defaults to 32-bit ints: the pseudo handle -1 of GetCurrentProcess got truncated, TerminateProcess
+    failed silently and the crashing DLL teardown ran (access violation at exit on Windows). Real ctypes calls
+    through C stand-ins for the two kernel32 functions."""
+    import ctypes
+    import types
+
+    from ecusim.ui.app import _terminate_windows_process
+
+    pseudo = 0xFFFFFFFFFFFFFFFF  # (HANDLE)-1, "this process"
+    got = {}
+
+    get_cb = ctypes.CFUNCTYPE(ctypes.c_void_p)(lambda: pseudo)
+
+    def record(handle, code):
+        got.update(handle=handle, code=code)
+        return 1
+
+    term_cb = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_uint)(record)
+
+    def foreign(cb):  # a plain function pointer with ctypes' default (32-bit int) types, like windll's
+        return ctypes.CFUNCTYPE(ctypes.c_int)(ctypes.cast(cb, ctypes.c_void_p).value)
+
+    old_style = foreign(get_cb)()
+    assert old_style != pseudo  # what the first version passed on: truncated
+
+    k = types.SimpleNamespace(GetCurrentProcess=foreign(get_cb), TerminateProcess=foreign(term_cb))
+    _terminate_windows_process(3, kernel32=k)
+    assert got == {"handle": pseudo, "code": 3}

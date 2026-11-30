@@ -99,11 +99,25 @@ def hard_exit(code: int) -> None:
     sys.stdout.flush()
     sys.stderr.flush()
     if sys.platform == "win32":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32
-        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), code & 0xFFFFFFFF)
+        _terminate_windows_process(code)
     os._exit(code)
+
+
+def _terminate_windows_process(code: int, kernel32=None) -> None:
+    """TerminateProcess on this process. The types must be declared: by default ctypes passes and returns
+    32-bit ints, which truncates the 64-bit process handle so the call fails silently (and the crashing
+    DLL teardown runs after all)."""
+    import ctypes
+    from ctypes import wintypes
+
+    k = kernel32 or ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.GetCurrentProcess.argtypes = ()
+    k.TerminateProcess.restype = wintypes.BOOL
+    k.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    if not k.TerminateProcess(k.GetCurrentProcess(), code & 0xFFFFFFFF):
+        print(f"TerminateProcess failed (error {ctypes.get_last_error()})", file=sys.stderr)
+        sys.stderr.flush()
 
 
 if __name__ == "__main__":
