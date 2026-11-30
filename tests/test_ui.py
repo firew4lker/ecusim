@@ -210,6 +210,36 @@ def test_can_trace_refresh_is_fast_when_full(app, win):
     assert time.perf_counter() - t0 < 0.01
 
 
+def test_charts_draw_fast_with_a_full_history(app, win):
+    """Wide antialiased pens made every chart redraw stall the window (~60 ms, ~120 ms on high-DPI)."""
+    from ecusim.sim import Simulator
+
+    charts = win.charts
+    for cb in charts.combos:
+        cb.setCurrentText("Fuel trims")
+    for curves in charts.curves:
+        for _, curve in curves:
+            assert curve.opts["pen"].widthF() <= 1.0
+    sim = Simulator(ambient_c=20.0)
+    sim.start_engine()
+    win._ui_timer.stop()
+    charts.buf.clear()
+    for i in range(charts.buf.maxlen):
+        sim.step()
+        charts.record(sim.snapshot())
+    win.tabs.setCurrentWidget(charts)
+    pump(app, 0.2)
+    times = []
+    for _ in range(5):
+        sim.step()
+        charts.record(sim.snapshot())
+        t0 = time.perf_counter()
+        charts.refresh()
+        charts.glw.viewport().repaint()
+        times.append(time.perf_counter() - t0)
+    assert sorted(times)[2] < 0.1, times
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731
