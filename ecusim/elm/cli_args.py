@@ -25,20 +25,30 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
 
 
 def hints(mgr: ElmManager) -> list[str]:
-    """Advice to print at start-up: how to give the virtual serial port its permanent /dev name."""
+    """Advice to print at start-up: where to connect over TCP, and how to give the virtual serial port its
+    permanent /dev name."""
     from . import devlink
 
+    lines = []
+    tcp = mgr.transports.get("tcp")
+    if tcp is not None and tcp.running:
+        addrs = tcp.connect_addresses()
+        first, kind = addrs[0]
+        lines.append(f"ELM327 Wi-Fi/TCP: connect the app to {first} port {tcp.port}" + (f" ({kind})" if kind else ""))
+        for ip, kind in addrs[1:]:
+            lines.append(f"    or {ip} port {tcp.port}" + (f" ({kind})" if kind else ""))
     t = mgr.transports.get("pty")
     if t is None or not t.running or devlink.supported():
-        return []
+        return lines
     name = mgr.settings["pty"]["dev_name"] or devlink.DEFAULT_NAME
     st = devlink.state(name, t.link)
     if st == "ok":
-        return [f"ELM327 virtual serial port: programs can open /dev/{name}"]
+        return lines + [f"ELM327 virtual serial port: programs can open /dev/{name}"]
     if st == "taken":
-        return [f"ELM327 virtual serial port: /dev/{name} is another device; choose another name in the ELM327 tab"]
+        return lines + [f"ELM327 virtual serial port: /dev/{name} is another device; choose another name in the "
+                        "ELM327 tab"]
     install, _ = devlink.setup_commands(name, t.link)
-    return [f"ELM327 virtual serial port: {t.link}",
+    return lines + [f"ELM327 virtual serial port: {t.link}",
             f"Most Linux programs only look in /dev. To make it /dev/{name}, run once"
             + (" (it stays after reboots):" if devlink.survives_reboot() else " (until the next reboot):"),
             *("    " + line for line in install.splitlines())]

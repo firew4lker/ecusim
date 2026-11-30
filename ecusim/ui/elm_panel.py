@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
@@ -29,7 +31,7 @@ from PySide6.QtWidgets import (
 from ..elm import devlink
 from ..elm.emulator import IDENTITIES
 from ..elm.manager import KINDS, unavailable
-from ..elm.transports import default_pty_link, local_addresses
+from ..elm.transports import default_pty_link
 from .controller import SimController
 
 TITLES = {
@@ -58,6 +60,7 @@ class ElmPanel(QWidget):
         self.state: dict[str, QLabel] = {}
         self.fields: dict[str, list[QWidget]] = {}
         self._log_seen = None
+        self._addr_cache = None
 
         # ---- shared options
         self.identity = QComboBox()
@@ -136,6 +139,7 @@ class ElmPanel(QWidget):
             sw.toggled.connect(lambda on, k=kind: self._toggle(k, on))
             st = QLabel("off")
             st.setWordWrap(True)
+            st.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)  # copy the address
             head = QHBoxLayout()
             head.addWidget(sw)
             head.addWidget(st, 1)
@@ -294,6 +298,7 @@ class ElmPanel(QWidget):
         return {"name": self.bt_name.text().strip() or "OBDII", "rename": self.bt_rename.isChecked()}
 
     def _toggle(self, kind: str, on: bool) -> None:
+        self._addr_cache = None
         if on:
             self.mgr.update(kind, **self._settings_from_widgets(kind))
         try:
@@ -335,10 +340,8 @@ class ElmPanel(QWidget):
             if self.mgr.is_running(kind):
                 c = self.mgr.counters(kind)
                 text += f" · {c['requests']} requests, {c['responses']} answered"
-                if kind == "tcp" and self.mgr.settings["tcp"]["network"]:
-                    ips = ", ".join(local_addresses()) or "this computer's IP address"
-                    text += f"<br>In the phone app: Wi-Fi adapter, IP <b>{ips}</b>, port " \
-                            f"<b>{self.mgr.settings['tcp']['port']}</b>"
+                if kind == "tcp":
+                    text += "<br>" + self._tcp_address_text(t)
                 note = self.mgr.note(kind)
                 if note:
                     text += f"<br><i>{note}</i>"
@@ -353,6 +356,22 @@ class ElmPanel(QWidget):
                 self.switch[kind].blockSignals(False)
                 for w in self.fields[kind]:
                     w.setEnabled(True)
+
+    def _tcp_address_text(self, t) -> str:
+        """Where to point the app, refreshed every few seconds (networks come and go)."""
+        now = time.monotonic()
+        if self._addr_cache is None or now - self._addr_cache[0] > 5.0:
+            self._addr_cache = (now, t.connect_addresses())
+        port = t.port
+        addrs = self._addr_cache[1]
+        if addrs[0][0] == "127.0.0.1":
+            return (f"Connect the app to <b>127.0.0.1</b> port <b>{port}</b> (programs on this computer; tick "
+                    f"<i>Allow phones…</i> for other devices)")
+        lines = [f"<b>{ip}</b>" + (f" ({kind})" if kind else "") for ip, kind in addrs]
+        head = "In the app choose a Wi-Fi adapter: IP " + lines[0] + f", port <b>{port}</b>"
+        if len(lines) > 1:
+            head += "<br>Other networks of this computer: " + ", ".join(lines[1:])
+        return head + "<br><small>The phone must be on the same network.</small>"
 
     def refresh(self) -> None:
         self.refresh_status()

@@ -440,3 +440,36 @@ def test_pty_link_inside_dev_is_refused(car, tmp_path):
         mgr.set_enabled("pty", True)
     with pytest.raises(ValueError):
         devlink.setup_commands("ttyELM327", "/dev/ttyelm327")
+
+
+def test_tcp_connect_address_is_shown(car, monkeypatch):
+    from ecusim.elm import transports
+
+    assert transports.network_kind("wlp3s0") == "Wi-Fi" and transports.network_kind("enp7s0") == "wired"
+    assert transports.network_kind("podman0") == ""
+    mgr = ElmManager(car.link())
+    mgr.update("tcp", port=free_port())
+    mgr.set_enabled("tcp", True)
+    try:
+        port = mgr.settings["tcp"]["port"]
+        assert cli_args.hints(mgr)[0] == f"ELM327 Wi-Fi/TCP: connect the app to 127.0.0.1 port {port} (this computer only)"
+    finally:
+        mgr.stop_all()
+    monkeypatch.setattr(transports, "labelled_addresses", lambda: [("192.168.1.12", "Wi-Fi"), ("10.0.0.5", "wired")])
+    mgr.update("tcp", network=True, port=free_port())
+    mgr.set_enabled("tcp", True)
+    try:
+        port = mgr.settings["tcp"]["port"]
+        assert cli_args.hints(mgr)[:2] == [f"ELM327 Wi-Fi/TCP: connect the app to 192.168.1.12 port {port} (Wi-Fi)",
+                                           f"    or 10.0.0.5 port {port} (wired)"]
+    finally:
+        mgr.stop_all()
+
+
+def test_local_addresses_are_plausible():
+    from ecusim.elm.transports import local_addresses
+
+    for ip in local_addresses():
+        parts = ip.split(".")
+        assert len(parts) == 4 and all(0 <= int(p) <= 255 for p in parts)
+        assert not ip.startswith("127.")

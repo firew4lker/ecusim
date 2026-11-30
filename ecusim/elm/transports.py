@@ -207,6 +207,12 @@ class Transport:
 class TcpTransport(Transport):
     kind, title = "tcp", "Wi-Fi / TCP"
 
+    def connect_addresses(self) -> list[tuple[str, str]]:
+        """Where an app must connect to reach this adapter: [(address, kind of network)]."""
+        if self.host in ("127.0.0.1", "localhost"):
+            return [("127.0.0.1", "this computer only")]
+        return labelled_addresses() or [("this computer's IP address", "")]
+
     def __init__(self, emu: Elm327, host: str = "127.0.0.1", port: int = 35000, **kw):
         super().__init__(emu, **kw)
         self.host, self.port = host, port
@@ -250,19 +256,74 @@ class TcpTransport(Transport):
             self._srv = None
 
 
+def _linux_interface_addresses() -> dict[str, str]:
+    """{IPv4 address: interface name} for every network interface (Linux, SIOCGIFADDR)."""
+    import fcntl
+    import struct
+
+    found = {}
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for _, name in socket.if_nameindex():
+            try:
+                req = struct.pack("256s", name[:15].encode())
+                found[socket.inet_ntoa(fcntl.ioctl(s.fileno(), 0x8915, req)[20:24])] = name
+            except OSError:
+                pass  # interface without an IPv4 address
+    return found
+
+
+def network_kind(interface: str) -> str:
+    """'Wi-Fi', 'wired' or '' from a Linux interface name."""
+    if interface.startswith(("wl", "wlan", "wifi")):
+        return "Wi-Fi"
+    if interface.startswith(("en", "eth")):
+        return "wired"
+    return ""
+
+
+def labelled_addresses() -> list[tuple[str, str]]:
+    """local_addresses() with the kind of network each is on, where known ('Wi-Fi', 'wired', '')."""
+    names = {}
+    if sys.platform.startswith("linux"):
+        try:
+            names = _linux_interface_addresses()
+        except (OSError, ImportError):
+            pass
+    found = [(ip, network_kind(names.get(ip, ""))) for ip in local_addresses()]
+    return sorted(found, key=lambda a: a[1] != "Wi-Fi")  # phones join over Wi-Fi: its address first
+
+
 def local_addresses() -> list[str]:
-    """This computer's LAN addresses (for typing into a phone app). Sends nothing."""
-    found = []
-    for probe in ("10.255.255.255", "192.168.255.255"):
+    """This computer's IPv4 network addresses, for typing into a phone app; the one on the default route
+    first, container bridges and link-local addresses last. Sends nothing: a UDP "connect" only asks the
+    system which local address it would use."""
+    candidates = []
+    for probe in ("192.168.255.255", "10.255.255.255", "172.31.255.255", "8.8.8.8"):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.connect((probe, 1))
-                ip = s.getsockname()[0]
-                if ip not in found and not ip.startswith("127."):
-                    found.append(ip)
+                candidates.append(s.getsockname()[0])
         except OSError:
             pass
-    return found
+    try:
+        candidates += [ai[4][0] for ai in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+    except OSError:
+        pass
+    if sys.platform.startswith("linux"):
+        try:
+            candidates += list(_linux_interface_addresses())
+        except (OSError, ImportError):
+            pass
+
+    def rank(ip: str) -> int:
+        if ip.startswith(("10.88.", "172.17.", "192.168.122.")):  # podman, docker, libvirt bridges
+            return 2
+        if ip.startswith("169.254."):  # link-local: no DHCP answer
+            return 3
+        return 0 if ip == (candidates[0] if candidates else "") else 1
+
+    unique = [ip for i, ip in enumerate(candidates) if ip not in candidates[:i] and not ip.startswith(("127.", "0."))]
+    return sorted(unique, key=rank)
 
 
 class PtyTransport(Transport):

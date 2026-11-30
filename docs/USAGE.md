@@ -218,7 +218,7 @@ until you switch them on, and the choice is remembered for next time.
 
 | Connection | Use it for | In the app |
 |---|---|---|
-| **Wi-Fi / TCP** | Phone apps (Torque, Car Scanner, OBD Auto Doctor, …) and python-OBD | Choose a **Wi-Fi** adapter, IP and port as shown on the tab (default port 35000). Tick *Allow phones and other computers to connect* first; the phone must be on the same network. |
+| **Wi-Fi / TCP** | Phone apps (Torque, Car Scanner, OBD Auto Doctor, …) and python-OBD | Choose a **Wi-Fi** adapter and enter the IP and port the tab shows (default port 35000). Tick *Allow phones and other computers to connect* first; the phone must be on the same network. If the computer is on several networks, all its addresses are listed, the Wi-Fi one first. |
 | **Virtual serial port** (Linux, macOS) | PC programs that open a serial port; Windows programs under Wine | Linux: choose **/dev/ttyELM327** after the one-time setup below. Under Wine, link it to a COM port: `ln -s /dev/ttyELM327 ~/.wine/dosdevices/com5`. macOS: use the path shown on the tab. |
 | **Existing serial port** | **Windows** programs (ScanMaster-ELM, OBD Auto Doctor, …), or a second PC on a null-modem cable | Install [com0com](https://com0com.sourceforge.net/): it creates a linked pair such as COM10 ↔ COM11. Choose COM11 here and COM10 in the program. |
 | **Bluetooth** (Linux) | Android apps that pair with "OBDII" Bluetooth adapters | Pair the phone with this computer in the system Bluetooth settings, then choose this computer in the app. Many apps only list devices named *OBDII*; tick *Rename this computer's Bluetooth* for those. On Windows, add an *incoming* COM port in the Bluetooth settings and use it as an existing serial port. |
