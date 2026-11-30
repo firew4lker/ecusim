@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# AppImage entry point: start the bundled program with all arguments (desktop app, headless, tester, ...).
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/ecusim/ecusim" "$@"

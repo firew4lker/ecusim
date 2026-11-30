@@ -49,6 +49,23 @@ Windows and macOS binaries on those systems with `packaging/build_windows.ps1` a
 candleLight firmware is used through `--interface gs_usb --channel 0` (Windows needs the WinUSB driver,
 e.g. installed with Zadig), or flash the slcan firmware and use `--interface slcan --channel COM3`.
 
+## AppImage (any Linux distribution)
+
+One file that runs on Ubuntu 22.04+, Linux Mint 21+, Debian 12+, Fedora 36+ and Arch without installing:
+
+```bash
+chmod +x ECU_Simulator-*-x86_64.AppImage
+./ECU_Simulator-*-x86_64.AppImage                   # desktop app; add headless/tester/--help as with ecusim
+```
+
+Download it from the [releases](https://github.com/firew4lker/ecusim/releases). It needs FUSE (present on
+most desktops; without it, run it with `--appimage-extract-and-run`). To build it yourself, with
+Podman or Docker (it is built in an Ubuntu 22.04 container so it runs on older systems too):
+
+```bash
+packaging/appimage/build.sh                          # dist/ECU_Simulator-<version>-x86_64.AppImage
+```
+
 ## Arch Linux package
 
 ```bash

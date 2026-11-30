@@ -53,6 +53,10 @@ a = Analysis(
     excludes=excludes,
     noarchive=False,
 )
+if os.environ.get("ECUSIM_HOST_FONTS"):
+    # AppImage: use the host's fontconfig/freetype. A bundled older fontconfig cannot read a newer system's
+    # /etc/fonts and floods the terminal with errors; every desktop system has both libraries.
+    a.binaries = [b for b in a.binaries if not os.path.basename(b[0]).startswith(("libfontconfig", "libfreetype"))]
 pyz = PYZ(a.pure)
 # Icons (regenerate with tools/make_icons.py): .ico embedded in the Windows .exe, .icns for the macOS app
 ICON = {
@@ -60,17 +64,26 @@ ICON = {
     "darwin": os.path.join(SPECPATH, "macos", "ecusim.icns"),
 }.get(sys.platform)
 
-exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    name="ecusim",
-    console=True,  # keeps the headless/tester subcommands usable from a terminal
-    upx=False,
-    strip=sys.platform.startswith("linux"),
-    runtime_tmpdir=None,
-    icon=ICON,
-)
+# ECUSIM_NOSTRIP: an older strip (e.g. Ubuntu 22.04's binutils, used for the AppImage) corrupts libraries built
+# with a newer toolchain, such as numpy's OpenBLAS ("ELF load command address/offset not page-aligned")
+STRIP = sys.platform.startswith("linux") and not os.environ.get("ECUSIM_NOSTRIP")
+if os.environ.get("ECUSIM_ONEDIR"):
+    # One folder (dist/ecusim/), used for the AppImage: no unpacking to a temporary directory at every start
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ecusim", console=True, upx=False, strip=STRIP,
+              icon=ICON)
+    coll = COLLECT(exe, a.binaries, a.datas, strip=STRIP, upx=False, name="ecusim")
+else:
+    exe = EXE(
+        pyz,
+        a.scripts,
+        a.binaries,
+        a.datas,
+        name="ecusim",
+        console=True,  # keeps the headless/tester subcommands usable from a terminal
+        upx=False,
+        strip=STRIP,
+        runtime_tmpdir=None,
+        icon=ICON,
+    )
 if sys.platform == "darwin":
     app = BUNDLE(exe, name="ECU Simulator.app", icon=ICON, bundle_identifier="org.ecusim.app")
