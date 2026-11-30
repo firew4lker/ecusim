@@ -158,6 +158,31 @@ def test_elm_tab_switches_tcp(app, win):
     assert not panel.switch["serial"].isChecked() and "no serial port" in panel.state["serial"].text()
 
 
+def test_engine_sound_switch(app, tmp_path):
+    import json
+
+    from ecusim.sound.player import unavailable
+
+    ctl = SimController(ambient_c=20.0, state_dir=tmp_path)
+    w = MainWindow(ctl)
+    w.isActiveWindow = lambda: True
+    w.show()
+    try:
+        d = w.driver
+        d.volume.setValue(0)  # stay silent during the test
+        QTest.keyClick(w, Qt.Key.Key_M)
+        pump(app, 0.3)
+        if unavailable():
+            assert not d.sound.isChecked() and "No sound" in d.sound.toolTip()
+        else:
+            assert d.sound.isChecked() and w.sound.playing
+            assert json.loads((tmp_path / "config.json").read_text())["sound"] == {"enabled": True, "volume": 0}
+            QTest.keyClick(w, Qt.Key.Key_M)
+            assert not w.sound.playing
+    finally:
+        w.close()
+
+
 def test_hand_throttle_holds_gas(app, win):
     ctl = win.ctl
     sim_pedal = lambda: ctl.call(lambda s: s.driver.pedal)  # noqa: E731

@@ -750,6 +750,24 @@ One-click setups combining environment, faults and actions:
 
 ---
 
+### 9.5 Engine sound
+Synthesized from the simulation, not played from recordings, so that what happens to each cylinder is heard
+(`ecusim/sound/synth.py`, pure numpy; `ecusim/sound/player.py`, Qt Multimedia output, ~100 ms buffer).
+- **Firing events** placed sample-accurately from the crank angle, firing order 1-3-4-2, rpm/30 per second.
+  Each fires with probability 1 − (that cylinder's misfire fraction) and a strength from its charge,
+  combustion efficiency (lambda) and compression (`EngineCore.cyl_strength`). A firing excites the exhaust:
+  damped pipe resonances (68 Hz – 2.1 kHz) plus a short bright burst that grows with load; the same waveform
+  every time, so the upper harmonics slide with rpm as in a real recording. A cylinder that does not burn
+  (misfire, fuel cut, cranking) gives a soft pumping puff. Level ∝ (rpm/800)^0.9 × strength.
+- **Layers:** intake/mechanical roar with air flow, pulsing with the firings; knock ping (~6.7 kHz, the bore's
+  first circumferential mode) on knocking firings, probability from the plant's knock intensity; exhaust-leak
+  tick per firing; vacuum-leak hiss ∝ √(leak flow); starter whine (~11× crank speed) and gear noise; fuel-pump
+  prime buzz while it runs with the engine stopped; cooling-fan noise by fan stage.
+- **Calibration** against a reference recording of a 4-cylinder start-and-rev (not shipped): energy centroid
+  ≈ 2 kHz on revs, ~20 dB between idle and blips. `tools/render_engine_sound.py` renders any scenario and
+  fault to a WAV without an audio device.
+- **UI:** *Engine sound (M)* and volume under *Switches*, saved in `config.json`; silent while paused.
+
 ## 10. Persistence
 | File | Contents | Survives |
 |---|---|---|

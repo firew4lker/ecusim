@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
@@ -23,6 +24,8 @@ from PySide6.QtWidgets import (
 
 from .controller import SimController
 from .driver import DriverPanel
+from ..persistence import read_config, write_config
+from ..sound.player import EngineSoundPlayer
 from .elm_panel import ElmPanel
 from .gauges import Cluster
 from .panels import (
@@ -127,6 +130,15 @@ class MainWindow(QMainWindow):
         d.handbrake.toggled.connect(lambda on: ctl.set_driver(handbrake=on))
         d.ac.toggled.connect(lambda on: ctl.set_driver(ac=on))
         d.lights.toggled.connect(lambda on: ctl.set_driver(lights=on))
+        # engine sound (silent while the simulation is paused)
+        self.sound = EngineSoundPlayer(lambda: None if ctl.runner.paused else ctl.latest, self)
+        snd = read_config(ctl.config_path, "sound")
+        d.volume.setValue(int(snd.get("volume", 70)))
+        self.sound.volume = d.volume.value() / 100.0
+        d.volume.valueChanged.connect(self._sound_volume)
+        d.sound.toggled.connect(self._sound_toggled)
+        if snd.get("enabled"):
+            d.sound.setChecked(True)
         self._pedal_widgets = {"pedal": d.gas, "brake": d.brake, "clutch": d.clutch}
         self._values = {"pedal": 0.0, "brake": 0.0, "clutch": 0.0}
         self._sent = dict(self._values)
@@ -192,6 +204,9 @@ class MainWindow(QMainWindow):
             return True
         if k == Qt.Key.Key_L:
             self.driver.lights.toggle()
+            return True
+        if k == Qt.Key.Key_M:
+            self.driver.sound.toggle()
             return True
         if k in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight):
             step = 5 if k == Qt.Key.Key_BracketRight else -5
@@ -272,7 +287,34 @@ class MainWindow(QMainWindow):
                 f"{can_txt}  ·  overruns {self.ctl.runner.overruns}  ·  ambient {sim.env.ambient_c:.0f} °C"
             )
 
+    # ------------------------------------------------------------------ engine sound
+    def _sound_toggled(self, on: bool) -> None:
+        d = self.driver
+        if on and not self.sound.start():
+            d.sound.blockSignals(True)
+            d.sound.setChecked(False)
+            d.sound.blockSignals(False)
+            d.sound.setToolTip(f"No sound: {self.sound.error}")
+            self.statusBar().showMessage(f"Engine sound unavailable: {self.sound.error}", 8000)
+            print(f"Engine sound unavailable: {self.sound.error}", file=sys.stderr)
+            return
+        if not on:
+            self.sound.stop()
+        self._save_sound()
+
+    def _sound_volume(self, v: int) -> None:
+        self.sound.volume = v / 100.0
+        self._save_sound()
+
+    def _save_sound(self) -> None:
+        try:
+            write_config(self.ctl.config_path, "sound",
+                         {"enabled": self.driver.sound.isChecked(), "volume": self.driver.volume.value()})
+        except OSError:
+            pass
+
     def closeEvent(self, ev) -> None:  # noqa: N802
+        self.sound.stop()
         self._ui_timer.stop()
         self._in_timer.stop()
         self.ctl.shutdown()

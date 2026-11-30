@@ -188,7 +188,13 @@ class DriverPanel(QWidget):
         self.handbrake = QCheckBox("Handbrake (H)")
         self.ac = QCheckBox("A/C")
         self.lights = QCheckBox("Lights (L)")
-        for w in (self.handbrake, self.ac, self.lights):
+        self.sound = QCheckBox("Engine sound (M)")
+        self.sound.setToolTip("Hear the engine: misfires, knock, leaks and the starter can be heard")
+        self.volume = QSlider(Qt.Orientation.Horizontal)
+        self.volume.setRange(0, 100)
+        self.volume.setValue(70)
+        self.volume.setToolTip("Engine sound volume")
+        for w in (self.handbrake, self.ac, self.lights, self.sound, self.volume):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         key_box = QGroupBox("Ignition")
@@ -233,10 +239,13 @@ class DriverPanel(QWidget):
         sl.addWidget(self.handbrake, 0, 0)
         sl.addWidget(self.ac, 0, 1)
         sl.addWidget(self.lights, 1, 0)
+        sl.addWidget(self.sound, 2, 0)
+        sl.addWidget(self.volume, 2, 1)
 
         help_lbl = QLabel(
             "<small><b>Keys:</b> W/↑ gas · S/↓ brake · Space clutch · 1-5 R N gears · "
-            "K hold to crank · H handbrake · L lights · [ ] hand throttle ∓5% · G release it</small>"
+            "K hold to crank · H handbrake · L lights · [ ] hand throttle ∓5% · G release it · "
+            "M sound</small>"
         )
         help_lbl.setWordWrap(True)
 

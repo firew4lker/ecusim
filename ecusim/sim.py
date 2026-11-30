@@ -160,4 +160,11 @@ class Simulator:
             "vvt_deg": p.cam_deg,
             "dfco": float(f.dfco),
             "pe": float(f.pe),
+            # for the engine sound (ecusim/sound): per-cylinder combustion and audible faults
+            **{f"cyl_strength_{i + 1}": p.engine.cyl_strength[i] for i in range(4)},
+            **{f"cyl_misfire_{i + 1}": p.engine.misfire[i] for i in range(4)},
+            "knock_int": p.engine.knock_intensity,
+            "leak_gps": p.air.leak_flow * 1000.0,
+            "exh_leak": p.exhaust.pre_sensor_leak,
+            "fuel_pump": float(e.act.fuel_pump),
         }

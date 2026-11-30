@@ -33,6 +33,35 @@ def default_state_dir() -> Path:
     return base / "ecusim"
 
 
+def _read_plain(path: Path) -> dict:
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def read_config(path: Path | None, section: str) -> dict:
+    """One section of config.json ({} if missing or unreadable)."""
+    if path is None:
+        return {}
+    value = _read_plain(path).get(section)
+    return value if isinstance(value, dict) else {}
+
+
+def write_config(path: Path | None, section: str, value: dict) -> None:
+    """Replace one section of config.json, keeping the others."""
+    if path is None:
+        return
+    path = Path(path)
+    data = _read_plain(path)
+    data[section] = value
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(path)
+
+
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")

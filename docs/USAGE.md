@@ -29,6 +29,7 @@ using the same strategies a real one uses. That makes it a safe, repeatable trai
    - [F. Broken sensors, failsafes and limp home](#f-broken-sensors-failsafes-and-limp-home)
    - [G. Readiness monitors and the emissions inspection](#g-readiness-monitors-and-the-emissions-inspection)
    - [H. The mystery car (assessment)](#h-the-mystery-car-assessment)
+   - [I. Listening to the engine](#i-listening-to-the-engine)
 7. [Tips for the classroom](#7-tips-for-the-classroom)
 8. [Troubleshooting](#8-troubleshooting)
 9. [Reference](#9-reference)
@@ -108,6 +109,7 @@ The coolant gauge behaves like a real one: the needle stays in the middle across
 | **Hand throttle** | slider under the pedals: holds the gas at a set level | **[** and **]** move it in 5 % steps, **G** releases it |
 | Gears | click a position on the gear lever | **1**–**5**, **R**, **N** |
 | Handbrake, lights, A/C | tick boxes | **H**, **L** |
+| **Engine sound** | *Engine sound* tick box and volume slider under *Switches* | **M** |
 
 Right-click a pedal to make it stay where you leave it. The pedal also adds gas on top of the hand throttle;
 when you release it, the gas returns to the hand-throttle level.
@@ -122,7 +124,13 @@ is refused and the cluster says "PRESS CLUTCH TO SHIFT".
 
 **Holding a steady speed.** Put the car in 4th or 5th and use the **hand throttle** instead of holding a key.
 Several tests (catalyst, EVAP) need a steady cruise, and the hand throttle makes that easy. As a guide, about
-35 % holds 100 km/h in 5th on a flat road.
+60 % holds 100 km/h in 5th and about 40 % holds 60 km/h in 4th on a flat road.
+
+**Engine sound.** Tick **Engine sound** (or press **M**) to hear the engine: the starter, the fuel pump at key-on,
+every cylinder firing, the cooling fan. Faults are heard too: a misfire is a missing beat, knock a metallic
+rattle, a vacuum leak a hiss, an exhaust leak a tick (scenario [I](#i-listening-to-the-engine)). The sound
+stops while the simulation is paused. It needs an audio output; on Arch Linux also the `qt6-multimedia`
+package. The choice and volume are remembered.
 
 **Speeding up time.** A real warm-up takes 12–15 minutes at idle. **Environment → Time acceleration** runs the
 simulation up to 20× faster. A scan tool connected over CAN still sees correct, real-time responses.
@@ -599,6 +607,46 @@ the evidence; say which repair they would do and how they would prove it is fixe
 
 **Checking the repair:** the student tells you the repair; you clear that fault on the Faults tab. Students then
 show that the trims are normal, the monitor passes and, after the right number of trips, the MIL goes off.
+
+---
+
+### I. Listening to the engine
+
+**Goal:** recognise faults by ear before reaching for the scan tool, and connect each sound to its cause.
+
+**Time:** 20 minutes. Speakers or headphones; switch on **Engine sound (M)** under *Switches*.
+
+The sound is made from the simulation itself: every cylinder firing is heard as one beat, in the firing order
+1-3-4-2, with a strength that follows that cylinder's charge, mixture and compression. So whatever upsets a
+cylinder in the simulation is also heard, at the same moment.
+
+**Steps** (warm engine; repair the car between steps with *Clear all faults*):
+
+| Do this | What students hear | Then confirm with |
+|---|---|---|
+| Idle a healthy engine; blip the gas | An even beat; a smooth rise and fall in pitch | Live data: RPM steady |
+| Faults → **Ignition coil failed**, cylinder 3 | A regular stumble: one beat in four missing, the idle "chuffs" and shakes | Mode 06 misfire counts: only cylinder 3; P0303, P0353 |
+| Faults → **Random misfire** | Occasional single missing beats, never in the same place | Misfires spread over all cylinders; P0300 |
+| Faults → **Worn spark plug**, cylinder 2; idle, then 3rd gear at full throttle | Smooth at idle, stumbling under load | Misfires appear only under load |
+| Faults → **Low-octane fuel**; 3rd gear, full throttle from 1,500 rpm | A metallic rattle ("pinking") on top of the engine note, which fades as the ECU retards the spark | Live data: knock retard rises |
+| Faults → **Vacuum leak** | A hiss at idle, and the idle a little high | STFT/LTFT positive; P0171 |
+| Faults → **Exhaust leak before B1S1** | A sharp ticking in time with the engine | Upstream O2 reads lean, the engine runs rich; P2195 |
+| Faults → **Weak battery**; cold soak; start | The starter turns slowly and labours before the engine catches | Battery voltage dips while cranking |
+| Key **ON** without starting | The fuel pump primes for about two seconds | |
+
+**Questions:**
+1. A cylinder that does not fire is still heard faintly. Why? (What is still happening in that cylinder?)
+2. Why is a dead cylinder heard as a *regular* stumble but a random misfire as an *irregular* one?
+3. Why does the knock rattle fade after a second or two even though the fuel is still bad?
+4. Why can a vacuum leak be heard at idle but hardly at higher engine speed?
+
+**Answers (for the teacher):**
+1. It still pumps air: the piston compresses and expels the charge, a soft puff instead of a bang.
+2. A failed coil kills the same cylinder every cycle, every fourth beat. A random misfire picks a different
+   cylinder each time.
+3. The knock control retards the spark until the knocking stops (knock retard in live data).
+4. At idle the manifold vacuum is high and the leak is a large share of the engine's air; with more throttle
+   the vacuum drops and the leak flow becomes small compared with the air through the throttle.
 
 ---
 

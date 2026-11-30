@@ -47,7 +47,8 @@ class SimController:
         self.runner.start()
         car = CarLink(self.obd.handle, self.runner.powered, lambda: float(self.runner.latest.get("vbatt", 12.6)),
                       self._car_bus)
-        self.elm = ElmManager(car, Path(state_dir) / "config.json" if state_dir is not None else None)
+        self.config_path = Path(state_dir) / "config.json" if state_dir is not None else None
+        self.elm = ElmManager(car, self.config_path)
 
     def _car_bus(self) -> tuple[bool, int, int | None]:
         """The simulated car's CAN settings, as an ELM327 would find them."""

@@ -13,6 +13,8 @@ real CAN bus, so any scan tool can read it like a car.
   readiness monitors, VIN; 11- or 29-bit CAN via SocketCAN, slcan, PCAN, Kvaser, candleLight.
 - **ELM327 adapter emulation**: phone apps and PC programs connect over Wi-Fi/TCP, a virtual or real serial
   port, or Bluetooth, with no CAN hardware at all. Each connection switched on or off separately.
+- **Engine sound** made from the simulation: every cylinder firing is heard, so misfires, knock, a vacuum or
+  exhaust leak and a weak starter can be recognised by ear.
 - **About 50 injectable faults** (vacuum leaks, misfires, worn catalyst, sensor circuits, EVAP leaks, ...)
   that the simulated ECU has to detect by itself, with one-click classroom scenarios.
 
@@ -175,6 +177,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python tools/make_doc_screenshots.py   # reg
 
 ```bash
 python3 tools/run_scenario.py cold-start --ambient 15   # CSV + PNG in out/
+python3 tools/render_engine_sound.py out/coil3.wav --scenario idle --fault coil:3   # engine sound to a WAV
 .venv/bin/python -m pytest -q
 ```
 

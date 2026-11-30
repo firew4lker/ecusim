@@ -39,7 +39,7 @@ excludes = [
     "PySide6.QtQuickWidgets", "PySide6.QtVirtualKeyboard",  # (sqlite3 stays: python-can imports it)
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtQuick3D",
-    "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf",
+    "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf",  # (QtMultimedia stays: engine sound)
     "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtLocation", "PySide6.QtSql",
     "PySide6.QtDesigner", "PySide6.QtHelp", "PySide6.QtNetworkAuth", "PySide6.QtRemoteObjects",
     "PySide6.QtSensors", "PySide6.QtSerialBus", "PySide6.QtTextToSpeech", "PySide6.QtWebSockets",

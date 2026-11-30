@@ -22,6 +22,7 @@ class EngineCore:
         self.revs = 0.0
         self.lambda_comb = [9.99] * 4
         self.misfire = [0.0] * 4  # effective misfire fraction this step
+        self.cyl_strength = [0.0] * 4  # combustion strength per cylinder when it fires (sound), ~1 at full load
         self.torque_ind = 0.0
         self.torque_brake = 0.0
         self.torque_friction = 0.0
@@ -102,6 +103,7 @@ class EngineCore:
                 mis = 1.0 if self.coil_failed[i] else clamp(self.misfire_fault[i] + lean_mis + plug + weak, 0.0, 1.0)
             self.lambda_comb[i] = lam
             self.misfire[i] = mis
+            self.cyl_strength[i] = min(self.load_rel, 1.3) * eff * self.compression[i] if fueled[i] else 0.0
             if eff > 0.0:
                 frac = (1.0 - mis) * self.compression[i]
                 power += (air_i / s.afr_stoich) * s.lhv_j_per_kg * eta_ind * eta_spark * eff * frac
