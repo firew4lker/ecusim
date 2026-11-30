@@ -302,7 +302,12 @@ All values below are targets for the default calibration. Calibration tables liv
 Typical cold start at 15 °C ambient: closed loop at ~25–45 s, catalyst lit off by ~30–40 s, downstream heater at full power by ~60–90 s, warm idle of 750 rpm reached at ECT ≈ 75–80 °C.
 
 ### 5.2 Torque and throttle control
-- APP gives driver torque demand (pedal map by rpm). Arbitration with the idle controller, rev limiter, limp mode and brake override (brake plus pedal → reduced demand) gives the throttle target angle.
+- APP gives the driver's **load demand**, not a throttle angle: 0 % pedal = idle air, 100 % = full charge at the
+  current rpm, linear in between (`PEDAL_LOAD_GAMMA` = 1). The ECU's speed-density model turns that into an air
+  flow and the manifold pressure it settles at, and the inverse throttle model gives the opening. So torque grows
+  evenly with pedal travel at every engine speed (an angle map would reach full load at ~40 % pedal at low rpm).
+  From 90 % pedal the blade is also driven towards fully open. While cranking, a direct pedal-to-angle map is used.
+- Arbitration with the idle controller, rev limiter, limp mode and brake override (brake plus pedal → reduced demand) gives the throttle target angle.
 - Dual-track plausibility checks:
   - APP D vs APP E: D = 2 × E scaling, tolerance 5%.
   - TPS A vs TPS B: complementary tracks.

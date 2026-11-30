@@ -16,6 +16,16 @@ INJ_DEADTIME_MS = Table1D([6, 8, 10, 12, 14, 16], [2.5, 1.6, 1.1, 0.85, 0.65, 0.
 VE_NOMINAL = VE_RPM  # speed-density backup / cranking air estimate
 THROTTLE_CDA_FULL = 1.7e-3
 THROTTLE_CDA_REST = 4.0e-6
+RESIDUAL_P0_KPA = 6.0  # cylinder-filling offset (residual gas / backflow)
+
+# --- Driver demand (pedal map, DESIGN §5.2) ----------------------------------------------------
+# The pedal requests a share of the air the engine can take at the current speed (≈ torque), not a throttle
+# angle: idle air at 0 %, full charge at 100 %. The throttle opening comes from the inverse throttle model.
+# Shape exponent by engine speed: linear where you drive; progressive at high rpm so a part-open pedal does not
+# rev an unloaded engine (neutral, clutch down) to the limiter. 100 % pedal is full load at every speed.
+PEDAL_LOAD_GAMMA = Table1D([1000, 5000, 6500], [1.0, 2.0, 2.4])
+WOT_MAP_FRACTION = 0.97  # manifold pressure at full load, fraction of baro (air filter loss)
+PEDAL_FULL_OPEN_FROM = 0.9  # pedal fraction from which the blade is also driven towards fully open
 AFR_STOICH = 14.7
 
 # --- Modes ------------------------------------------------------------------------------------

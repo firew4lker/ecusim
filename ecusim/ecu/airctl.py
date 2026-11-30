@@ -26,8 +26,37 @@ def throttle_for_flow(flow_gps: float, map_kpa: float, baro_kpa: float, iat_c: f
 
 
 def pedal_to_throttle(pedal_pct: float) -> float:
+    """Direct pedal-to-blade map, used while cranking (no engine speed to base a load request on)."""
     p = clamp(pedal_pct / 100.0, 0.0, 1.0)
     return p ** 1.6
+
+
+def full_load_flow(rpm: float, baro_kpa: float, iat_c: float) -> float:
+    """Air the engine takes at full load (g/s), from the ECU's speed-density model."""
+    k_cyl = cal.VE_NOMINAL(rpm) * cal.DISPLACEMENT_M3 * (rpm / 120.0) / (R_AIR * (iat_c + 273.15))
+    return k_cyl * max(cal.WOT_MAP_FRACTION * baro_kpa - cal.RESIDUAL_P0_KPA, 0.0) * 1e6
+
+
+def pedal_demand(pedal_pct: float, rpm: float, base_gps: float, baro_kpa: float, iat_c: float) -> tuple[float, float]:
+    """Air flow (g/s) the driver asks for, and the manifold pressure (kPa) it settles at.
+
+    0 % pedal = ``base_gps`` (idle air), 100 % = full load at this rpm; in between the share follows
+    pedal^PEDAL_LOAD_GAMMA(rpm): linear at driving speeds, progressive high up."""
+    p = clamp(pedal_pct / 100.0, 0.0, 1.0)
+    full = full_load_flow(rpm, baro_kpa, iat_c)
+    flow = base_gps + max(full - base_gps, 0.0) * p ** cal.PEDAL_LOAD_GAMMA(rpm)
+    k_cyl = cal.VE_NOMINAL(rpm) * cal.DISPLACEMENT_M3 * (max(rpm, 1.0) / 120.0) / (R_AIR * (iat_c + 273.15))
+    map_kpa = cal.RESIDUAL_P0_KPA + flow / 1e6 / k_cyl
+    return flow, min(map_kpa, cal.WOT_MAP_FRACTION * baro_kpa)
+
+
+def pedal_to_throttle_load(pedal_pct: float, rpm: float, base_gps: float, baro_kpa: float, iat_c: float) -> float:
+    """Throttle opening that delivers the driver's air request in steady state (torque-based pedal map)."""
+    flow, map_kpa = pedal_demand(pedal_pct, rpm, base_gps, baro_kpa, iat_c)
+    x = throttle_for_flow(flow, map_kpa, baro_kpa, iat_c)
+    p = clamp(pedal_pct / 100.0, 0.0, 1.0)
+    full_open = clamp((p - cal.PEDAL_FULL_OPEN_FROM) / (1.0 - cal.PEDAL_FULL_OPEN_FROM), 0.0, 1.0)
+    return max(x, full_open)
 
 
 class AirControl:
@@ -107,5 +136,6 @@ class AirControl:
         self.desired_gps = desired
 
         x_idle = throttle_for_flow(desired, map_kpa, baro_kpa, iat_c)
-        self.throttle = max(x_idle, pedal_to_throttle(pedal_pct))
+        x_pedal = pedal_to_throttle_load(pedal_pct, rpm, desired, baro_kpa, iat_c) if pedal_on else 0.0
+        self.throttle = max(x_idle, x_pedal)
         return self.throttle

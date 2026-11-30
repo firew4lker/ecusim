@@ -93,7 +93,8 @@ class ScriptedDriver:
 
 
 def standard_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: float = 1.0) -> ScriptedDriver:
-    """Idle, a free-rev with fuel cut, pull away through the gears to a steady 60 km/h cruise,
+    """Idle, a free-rev with fuel cut, pull away through the gears (with one full-throttle pull in 2nd, as in
+    manufacturers' drive cycles) to a steady 60 km/h cruise,
     coast down in gear, stop and idle. Covers every monitor's enable conditions (EVAP and the
     O2 heaters additionally need a cold start and ``cruise_s`` >= 400). Stops early if the engine dies."""
     d = ScriptedDriver(sim, every_s=rec_every_s)
@@ -114,6 +115,9 @@ def standard_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: f
             if not alive():
                 break
             d.shift(g, pedal_after=0.4)
+            if g == 2:
+                d.accelerate_until(1.0, rpm=4000, timeout=10)  # full-throttle pull
+                d.ramp("pedal", 0.4, 0.3)
             d.accelerate_until(0.5, rpm=3000 if g < 4 else None, kmh=60 if g == 4 else None, timeout=20)
     if alive():
         d.hold_speed(60.0, cruise_s)

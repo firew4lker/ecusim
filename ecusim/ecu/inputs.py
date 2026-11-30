@@ -127,7 +127,10 @@ class InputProcessor:
         # With the throttle choked (pressure ratio < 0.6) the throttle-body model depends only on the
         # throttle angle, so it can referee between the MAF and the MAP.
         maf_suspect = False
-        tps_agree = abs(r.tps_a_v + r.tps_b_v - tf.VREF) < 0.15
+        # The throttle model can only referee if both TPS tracks agree closely. A gain error grows with the
+        # opening, so the tolerance does too: 0.04 V plus 5 % of the opening's voltage span.
+        opening_ab = clamp((tf.v_to_tps_a(r.tps_a_v) + tf.v_to_tps_b(r.tps_b_v)) / 2.0, 0.0, 1.0)
+        tps_agree = abs(r.tps_a_v + r.tps_b_v - tf.VREF) < 0.04 + 0.05 * 3.6 * opening_ab
         steady = running and r.rpm > 600.0 and abs(ecm._dmap) < 3.0
         if steady and not maf_bad and not map_bad and not self.tps_limp and tps_agree:
             pr = clamp(r.map_kpa / max(ecm.baro_kpa, 50.0), 0.0, 0.98)
@@ -142,7 +145,10 @@ class InputProcessor:
                 if not maf_suspect:
                     self.maf_verified_t = 0.0
         self.maf_verified_t += dt
+        # MAP plausibility against the MAF-based prediction: part load only (near full load MAP sits at baro and
+        # a MAF that under-reads with flow, e.g. a dirty one, would get the MAP blamed)
         if running and not maf_bad and not map_bad and r.rpm > 700.0 and abs(ecm._dmap) < 5.0 \
+                and ecm.pedal_pct < cal.PE_ENTER_PEDAL \
                 and not maf_suspect and not k["maf_rat"].active and self.maf_verified_t < 60.0:
             iat = r.iat_c if 0.1 < r.iat_v < 4.9 else 25.0
             k_cyl = cal.VE_NOMINAL(r.rpm) * cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * (iat + 273.15 + 15.0))

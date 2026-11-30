@@ -96,9 +96,9 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.diag, "Diagnostics")
         self.tabs.addTab(self.monitors, "Monitors")
         self.tabs.addTab(self.can, "CAN")
-        self.tabs.addTab(self.elm, "ELM327")
         self.tabs.addTab(self.env, "Environment")
         self.tabs.addTab(self.vinfo, "Vehicle info")
+        self.tabs.addTab(self.elm, "ELM327")
 
         lower = QSplitter()
         lower.addWidget(self.driver_scroll)

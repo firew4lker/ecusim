@@ -333,8 +333,8 @@ tab, so students see the moment it happens.
 **Steps:**
 1. Start the engine and let it idle. On the scan tool, show STFT, LTFT, MAF, MAP and RPM.
 2. Switch the vacuum leak on (if it isn't already) and watch the next three minutes.
-3. Then raise the engine speed in neutral with the **hand throttle**: about 20 % (about 1,500 rpm), then about
-   30 % (about 3,500 rpm). Note the trims at each speed. Return to idle.
+3. Then raise the engine speed in neutral with the **hand throttle**: about 15 % (about 1,500 rpm), then about
+   35 % (about 3,300 rpm). Note the trims at each speed. Return to idle.
 
 ![Vacuum leak: trims](images/vacuum_leak_charts.png)
 
@@ -351,8 +351,8 @@ tab, so students see the moment it happens.
 | Engine speed (neutral) | STFT + LTFT (total correction) |
 |---|---|
 | Idle, 750 rpm | **+45 %** |
-| Hand throttle 20 %, about 1,500 rpm | +19 % |
-| Hand throttle 30 %, about 3,500 rpm | +6 % |
+| Hand throttle 15 %, about 1,500 rpm | +20 % |
+| Hand throttle 35 %, about 3,300 rpm | +6 % |
 
 ![Vacuum leak: live data](images/vacuum_leak_live.png)
 
