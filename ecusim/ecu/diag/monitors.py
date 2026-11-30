@@ -335,7 +335,7 @@ class ComponentsMonitor(Monitor):
                 return
             self._t_model = r.ect_c
         q = e.fuel.injected_gps * 43.0e3 * 0.27
-        self._t_model += dt * (q - 15.0 * (self._t_model - e.ambient_est_c)) / 24000.0
+        self._t_model += dt * (q - e.cal.ECT_MODEL_LOSS_W_K * (self._t_model - e.ambient_est_c)) / e.cal.ECT_MODEL_HEAT_J_K
         if r.ect_c >= 75.0:
             diag.dtc.report("P0128", False)
             self._thermo_done = True

@@ -11,6 +11,7 @@ import math
 import threading
 from pathlib import Path
 
+from ..calib.engines import DEFAULT_ENGINE, ENGINES, variant
 from ..ecu.ecm import ECM
 from ..elm.emulator import CarLink
 from ..elm.manager import ElmManager
@@ -26,7 +27,8 @@ from ..sim import GEARBOXES, Simulator
 
 class SimController:
     def __init__(self, ambient_c: float | None = None, baro_kpa: float = 101.3, info: VehicleInfo | None = None,
-                 time_scale: float = 1.0, state_dir: Path | str | None = None, gearbox: str | None = None):
+                 time_scale: float = 1.0, state_dir: Path | str | None = None, gearbox: str | None = None,
+                 engine: str | None = None):
         self.store = StateStore(state_dir) if state_dir is not None else None
         kam = nvm = None
         if self.store is not None:
@@ -35,11 +37,14 @@ class SimController:
         self.config_path = Path(state_dir) / "config.json" if state_dir is not None else None
         gb = gearbox or read_config(self.config_path, "vehicle").get("gearbox", "manual")
         gearbox = gb if gb in GEARBOXES else "manual"
+        en = engine or read_config(self.config_path, "vehicle").get("engine", DEFAULT_ENGINE)
+        engine = en if en in ENGINES else DEFAULT_ENGINE
+        self.info.fit_engine(engine)
         if kam or nvm:
-            self.sim = StateStore.build_sim(kam, nvm, ambient_c, gearbox=gearbox)
+            self.sim = StateStore.build_sim(kam, nvm, ambient_c, gearbox=gearbox, engine=engine)
         else:
             self.sim = Simulator(ambient_c=15.0 if ambient_c is None else ambient_c, baro_kpa=baro_kpa,
-                                 gearbox=gearbox)
+                                 gearbox=gearbox, engine=engine)
         self.sim.ecu.region = self.info.region
         self.runner = RealtimeRunner(self.sim, time_scale)
         self.obd = ObdServer(lambda: self.runner.diag_source(), self.info, on_clear=self._mode04)
@@ -68,7 +73,7 @@ class SimController:
             return
 
         def build(old: Simulator) -> Simulator:
-            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=gearbox)
+            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=gearbox, engine=old.engine)
             th = old.plant.thermal
             if th.coolant_c > old.env.ambient_c + 1.0:
                 new.plant.set_warm(th.coolant_c, th.oil_c, old.plant.exhaust.cat_c)
@@ -81,6 +86,39 @@ class SimController:
             write_config(self.config_path, "vehicle", dict(read_config(self.config_path, "vehicle"), gearbox=gearbox))
         except OSError:
             pass
+
+    @property
+    def engine(self) -> str:
+        return self.current_sim.engine
+
+    def set_engine(self, engine: str) -> None:
+        """Fit the 1.6 or the 2.0 (DESIGN §16.1) with its own ECU calibration, like a reflash: the ECM's codes,
+        learned values and readiness start empty; the TCM keeps its memory. Key off first."""
+        if engine not in ENGINES:
+            raise ValueError(engine)
+        if engine == self.engine:
+            return
+
+        def build(old: Simulator) -> Simulator:
+            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox, engine=engine)
+            th = old.plant.thermal
+            if th.coolant_c > old.env.ambient_c + 1.0:
+                new.plant.set_warm(th.coolant_c, th.oil_c, old.plant.exhaust.cat_c)
+                new.sensors = type(new.sensors)(new.rng)
+                new.readings = new.sensors.update(new.dt, new.plant, new.ecu.act, new.driver)
+            return new
+
+        self._replace(build, keep_ecm=False)
+        self.info.fit_engine(engine)
+        self.obd_tcm.info.fit_engine(engine)  # same car, same VIN
+        try:
+            write_config(self.config_path, "vehicle", dict(read_config(self.config_path, "vehicle"), engine=engine))
+        except OSError:
+            pass
+
+    @property
+    def engine_name(self) -> str:
+        return variant(self.engine).name
 
     def _car_bus(self) -> tuple[bool, int, int | None]:
         """The simulated car's CAN settings, as an ELM327 would find them."""
@@ -244,7 +282,9 @@ class SimController:
         def apply(s: Simulator) -> None:
             perm = s.ecu.diag.dtc.permanent
             s.driver.key = "off"
-            s.ecu = ECM(region=s.ecu.region)
+            gearbox = s.ecu.gearbox
+            s.ecu = ECM(region=s.ecu.region, cal=s.ecu.cal)
+            s.ecu.gearbox = gearbox
             s.ecu.diag.dtc.load_permanent_only(perm)
 
         self.runner.submit(apply)
@@ -288,8 +328,9 @@ class SimController:
         })
 
     # ------------------------------------------------------------------ resets / soak
-    def _carry_over(self, old: Simulator, new: Simulator) -> None:
-        """Keep what survives a key cycle: odometer, fuel, the ECU's keep-alive memory, active faults."""
+    def _carry_over(self, old: Simulator, new: Simulator, keep_ecm: bool = True) -> None:
+        """Keep what survives a key cycle: odometer, fuel, the ECU's keep-alive memory, active faults.
+        ``keep_ecm=False``: the ECM was reflashed for another engine and starts with an empty memory."""
         for s in old.faults.active.values():
             new.faults.set(FaultSetting.from_dict(s.to_dict()))
         new.ecu.region = old.ecu.region
@@ -298,17 +339,18 @@ class SimController:
         new.plant.fuel_l = old.plant.fuel_l
         old.driver.key = "off"
         old.ecu.step(old.dt, old.readings, "off")  # end the drive cycle properly
-        new.ecu.import_kam(old.ecu.export_kam())
+        if keep_ecm:
+            new.ecu.import_kam(old.ecu.export_kam())
         if old.tcm is not None:
             old.tcm.power_down()
             if new.tcm is not None:
                 new.tcm.dtc.load(old.tcm.dtc.export())
         new.plant.vehicle.trailer_kg = old.plant.vehicle.trailer_kg
 
-    def _replace(self, build) -> None:
+    def _replace(self, build, keep_ecm: bool = True) -> None:
         def apply(old: Simulator) -> None:
             new = build(old)
-            self._carry_over(old, new)
+            self._carry_over(old, new, keep_ecm)
             self.runner.sim = new
 
         self.runner.submit(apply)
@@ -318,7 +360,7 @@ class SimController:
 
         def build(old: Simulator) -> Simulator:
             amb = old.env.ambient_c if ambient_c is None else ambient_c
-            return Simulator(ambient_c=amb, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox)
+            return Simulator(ambient_c=amb, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox, engine=old.engine)
 
         self._replace(build)
 
@@ -326,7 +368,7 @@ class SimController:
         """Engine stopped a few minutes ago: hot coolant and catalyst, key off."""
 
         def build(old: Simulator) -> Simulator:
-            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox)
+            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox, engine=old.engine)
             new.plant.set_warm()
             new.sensors = type(new.sensors)(new.rng)
             new.readings = new.sensors.update(new.dt, new.plant, new.ecu.act, new.driver)
@@ -341,7 +383,7 @@ class SimController:
             amb = old.env.ambient_c
             s = hours * 3600.0
             p = old.plant
-            new = Simulator(ambient_c=amb, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox)
+            new = Simulator(ambient_c=amb, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox, engine=old.engine)
             coolant = soaked(p.thermal.coolant_c, amb, s, COOLANT_SOAK_TAU_S)
             if coolant > amb + 1.0:
                 new.plant.set_warm(coolant, soaked(p.thermal.oil_c, amb, s, COOLANT_SOAK_TAU_S),

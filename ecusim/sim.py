@@ -6,6 +6,9 @@ from __future__ import annotations
 import random
 from typing import Callable
 
+from dataclasses import replace
+
+from .calib.engines import DEFAULT_ENGINE, ENGINES, ecu_calibration, engine_spec, variant
 from .core.signals import KEY_ON, KEY_START, DriverInputs, Environment
 from .ecu.ecm import ECM, MODE_RUN
 from .faults.manager import FaultManager
@@ -21,22 +24,29 @@ GEARBOXES = ("manual", "automatic")
 
 
 class Simulator:
-    def __init__(self, ambient_c: float = 15.0, baro_kpa: float = 101.3, seed: int = 1, gearbox: str = "manual"):
+    def __init__(self, ambient_c: float = 15.0, baro_kpa: float = 101.3, seed: int = 1, gearbox: str = "manual",
+                 engine: str = DEFAULT_ENGINE):
         if gearbox not in GEARBOXES:
             raise ValueError(f"gearbox must be one of {GEARBOXES}")
+        if engine not in ENGINES:
+            raise ValueError(f"engine must be one of {ENGINES}")
         self.gearbox = gearbox
+        self.engine = engine
+        self.variant = v = variant(engine)
         self.dt = DT
         self.t = 0.0
         self.rng = random.Random(seed)
         self.env = Environment(ambient_c=ambient_c, baro_kpa=baro_kpa)
-        self.plant = Plant(self.env, self.rng, DT)
+        self.plant = Plant(self.env, self.rng, DT, spec=engine_spec(engine))
+        veh = self.plant.vehicle
+        veh.spec = replace(veh.spec, clutch_max_nm=v.clutch_max_nm)
         self.tcm: TCM | None = None
         if gearbox == "automatic":
-            self.plant.vehicle.auto = AutomaticGearbox()
-            self.tcm = TCM()
+            veh.auto = AutomaticGearbox(k_stall=v.converter_k, gear_clutch_nm=v.gear_clutch_nm)
+            self.tcm = TCM(upshift_rpm=v.tcm_upshift_rpm)
         self.plant.soak(ambient_c)
         self.sensors = Sensors(self.rng)
-        self.ecu = ECM()
+        self.ecu = ECM(cal=ecu_calibration(engine))
         self.ecu.gearbox = gearbox
         self.driver = DriverInputs()
         self.faults = FaultManager()

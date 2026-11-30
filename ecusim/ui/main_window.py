@@ -64,7 +64,8 @@ class MainWindow(QMainWindow):
     def __init__(self, ctl: SimController):
         super().__init__()
         self.ctl = ctl
-        self.setWindowTitle("ECU Simulator — 1.6 DOHC")
+        self._engine = ""  # title and tachometer red zone follow the fitted engine (first refresh on)
+        self.setWindowTitle(f"ECU Simulator — {ctl.engine_name}")
         # Open at a size that fits the screen (1366x768 laptops, 125-150 % display scaling)
         screen = QApplication.primaryScreen()
         avail = screen.availableGeometry() if screen else None
@@ -260,6 +261,14 @@ class MainWindow(QMainWindow):
             self._sent.update(changed)
 
     # ------------------------------------------------------------------ display
+    def _show_engine(self) -> None:
+        """Title and tachometer red zone for the fitted engine (DESIGN §16)."""
+        self._engine = self.ctl.engine
+        self.setWindowTitle(f"ECU Simulator — {self.ctl.engine_name}")
+        if hasattr(self, "cluster"):
+            self.cluster.tach.red_from = self.ctl.current_sim.ecu.cal.REV_LIMIT_CUT - 200.0
+            self.cluster.tach.update()
+
     def _refresh(self) -> None:
         s = self.ctl.latest
         sim = self.ctl.current_sim
@@ -267,6 +276,8 @@ class MainWindow(QMainWindow):
         self.cluster.update_from(s, int(s["mil"]), ecu_mode)
         self.cluster.tick()
         sh = self.driver.shifter
+        if self._engine != self.ctl.engine:
+            self._show_engine()
         if self._gearbox != self.ctl.gearbox:
             self._gearbox = self.ctl.gearbox
             self.driver.set_gearbox(self._gearbox)

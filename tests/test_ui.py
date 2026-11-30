@@ -284,6 +284,25 @@ def test_automatic_gearbox_in_the_ui(app, win):
     assert "MIL" in win.diag.mil.text()
 
 
+def test_fit_the_2_0_engine_in_the_ui(app, win):
+    ctl, vinfo = win.ctl, win.vinfo
+    assert "1.6" in win.windowTitle()
+    vinfo.engine.setCurrentIndex(vinfo.engine.findData("2.0"))
+    ctl.set_key("on")
+    pump(app, 0.3)
+    vinfo._fit_engine()
+    assert ctl.engine == "1.6" and "OFF" in vinfo.engine_state.text()  # only with the ignition off
+    ctl.set_key("off")
+    pump(app, 0.3)
+    vinfo._fit_engine()
+    assert wait_for(app, lambda: ctl.engine == "2.0", 2.0)
+    pump(app, 0.3)
+    assert "2.0" in win.windowTitle() and win.cluster.tach.red_from == 6300.0
+    assert vinfo.calid.text() == "SIM20DOHC-E0101" and vinfo.vin.text()[5:7] == "20"
+    assert ctl.obd_tcm.info.vin == ctl.info.vin  # one VIN for both modules
+    assert ctl.current_sim.ecu.cal.DISPLACEMENT_M3 == 1.999e-3
+
+
 def test_diagnostics_tab_is_fast_while_mode06_changes(app, win):
     """At idle the misfire counters change all the time; the Mode 06 table once took ~120 ms per refresh."""
     diag = win.diag
@@ -350,3 +369,15 @@ def test_windows_terminate_process_keeps_the_64_bit_handle():
     k = types.SimpleNamespace(GetCurrentProcess=foreign(get_cb), TerminateProcess=foreign(term_cb))
     _terminate_windows_process(3, kernel32=k)
     assert got == {"handle": pseudo, "code": 3}
+
+
+def test_battery_disconnect_keeps_the_car(app):
+    """The ECM is recreated on a battery disconnect; it must keep the gearbox and the engine's calibration."""
+    ctl = SimController(ambient_c=20.0, gearbox="automatic", engine="2.0")
+    try:
+        ctl.battery_disconnect()
+        pump(app, 0.3)
+        ecu = ctl.current_sim.ecu
+        assert ecu.gearbox == "automatic" and ecu.cal.DISPLACEMENT_M3 == 1.999e-3
+    finally:
+        ctl.shutdown()

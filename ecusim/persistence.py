@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 
+from .calib.engines import DEFAULT_ENGINE
 from .obd.vehicle_info import VehicleInfo
 from .sim import Simulator
 
@@ -83,6 +84,7 @@ def capture(sim: Simulator, info: VehicleInfo) -> tuple[dict, dict]:
     kam = {
         "version": VERSION,
         "saved_at": time.time(),
+        "engine": sim.engine,
         "ecu": sim.ecu.export_kam(),
         "tcm": sim.tcm.dtc.export() if sim.tcm is not None else None,
         "vehicle": {"odometer_m": p.vehicle.odometer_m, "trip_m": p.vehicle.trip_m, "fuel_l": p.fuel_l},
@@ -137,11 +139,15 @@ class StateStore:
 
     @staticmethod
     def build_sim(kam: dict | None, nvm: dict | None, ambient_c: float | None = None,
-                  now: float | None = None, gearbox: str = "manual") -> Simulator:
-        """New simulator restored from KAM/NVM, with the engine soaked for the real time elapsed."""
+                  now: float | None = None, gearbox: str = "manual", engine: str = DEFAULT_ENGINE) -> Simulator:
+        """New simulator restored from KAM/NVM, with the engine soaked for the real time elapsed.
+
+        The ECM's memory (learned values, codes) belongs to the engine it was saved with; with a different
+        engine fitted the ECM starts empty, as after a reflash (DESIGN §16.1)."""
         th = (kam or {}).get("thermal", {})
         amb = ambient_c if ambient_c is not None else float(th.get("ambient_c", 15.0))
-        sim = Simulator(ambient_c=amb, baro_kpa=float(th.get("baro_kpa", 101.3)), gearbox=gearbox)
+        sim = Simulator(ambient_c=amb, baro_kpa=float(th.get("baro_kpa", 101.3)), gearbox=gearbox, engine=engine)
+        same_ecm = (kam or {}).get("engine", DEFAULT_ENGINE) == engine
         if kam:
             elapsed = (now or time.time()) - float(kam.get("saved_at", 0.0))
             coolant = soaked(float(th.get("coolant_c", amb)), amb, elapsed, COOLANT_SOAK_TAU_S)
@@ -157,7 +163,8 @@ class StateStore:
             sim.plant.vehicle.odometer_m = float(veh.get("odometer_m", 0.0))
             sim.plant.vehicle.trip_m = float(veh.get("trip_m", 0.0))
             sim.plant.fuel_l = float(veh.get("fuel_l", sim.plant.fuel_l))
-            sim.ecu.import_kam(kam.get("ecu", {}))
+            if same_ecm:
+                sim.ecu.import_kam(kam.get("ecu", {}))
             if sim.tcm is not None and kam.get("tcm"):
                 sim.tcm.dtc.load(kam["tcm"])
         if nvm and sim.tcm is not None:
@@ -166,7 +173,7 @@ class StateStore:
             tdtc = sim.tcm.dtc
             for code in nvm.get("tcm_permanent", []):
                 tdtc.records.setdefault(code, DtcRecord(code)).permanent = True
-        if nvm:
+        if nvm and same_ecm:
             dtc = sim.ecu.diag.dtc
             for code in nvm.get("permanent", []):
                 if code in dtc.records:

@@ -1,6 +1,6 @@
 # ECU Simulator — User Guide
 
-The ECU Simulator behaves like the engine control unit of a petrol car: a 1.6 litre, 4-cylinder,
+The ECU Simulator behaves like the engine control unit of a petrol car: a 1.6 litre (or 2.0 litre), 4-cylinder,
 16-valve engine with port fuel injection and a 6-speed manual (or automatic) gearbox, from around 2015. You drive the car on
 screen, and any **generic OBD-II scan tool** plugged into a real CAN bus reads it exactly as it would read a car:
 live data, trouble codes, freeze frames, readiness monitors, Mode 06 test results and the VIN.
@@ -137,6 +137,14 @@ car knock and an exhaust leak stand out more, as they do in real life: they do n
 The sound stops while the simulation is paused. It needs an audio output; on Arch Linux also the `qt6-multimedia`
 package. The choice and volume are remembered.
 
+**Engine.** The car comes with the **1.6 L** (120 hp, 158 Nm) or the **2.0 L** (145 hp, 196 Nm) of the same
+engine family: *Vehicle info → Engine*, ignition **off**; the choice is remembered (command line: `--engine 2.0`).
+The 2.0 pulls harder everywhere, revs to 6,500 rpm instead of 6,700, and has its own clutch and torque converter.
+Fitting the other engine also loads **its own ECU calibration**, like a dealer reflash: the calibration ID, the
+CVN and the engine code in the VIN change, PID 63 reports the new reference torque, and the engine's trouble codes,
+learned fuel trims and readiness start again from scratch. Drive a cycle to complete the monitors. The TCM keeps
+its codes.
+
 **Automatic gearbox.** Instead of the manual, the car can have a **6-speed automatic** with a torque converter:
 *Vehicle info → Gearbox*, with the ignition **off**. The choice is remembered. The clutch pedal and the gear
 lever are then replaced by a selector:
@@ -208,8 +216,8 @@ cleared, distance with the MIL on): those reset with *Diagnostics → Clear code
 
 **Vehicle info.** The VIN, calibration ID, CVN and ECU name reported to scan tools. **Fix check digit** corrects
 an invented VIN. *OBD standard* switches between EU (EOBD) and US (OBD-II) behaviour. In US mode, for example,
-the EVAP test also looks for very small leaks (P0456). **Gearbox** fits the 6-speed manual or the 6-speed
-automatic (ignition off).
+the EVAP test also looks for very small leaks (P0456). **Engine** fits the 1.6 L or the 2.0 L with its own ECU
+calibration, and **Gearbox** fits the 6-speed manual or the 6-speed automatic (both with the ignition off).
 
 With the automatic, *Live data* also lists what the TCM sees (turbine and output speed, converter slip, lock-up
 command, fluid temperature, line pressure, torque-reduction request); *Charts* offers *Transmission speeds*,

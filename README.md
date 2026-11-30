@@ -1,7 +1,7 @@
 # ECU simulator
 
-A simulated engine control unit for teaching and scan-tool testing. It models a ~2015 1.6 L DOHC
-port-injected petrol engine in a car with a 6-speed manual or automatic gearbox, and answers generic OBD-II (SAE J1979) requests over a
+A simulated engine control unit for teaching and scan-tool testing. It models a ~2015 DOHC
+port-injected petrol engine (1.6 L or 2.0 L) in a car with a 6-speed manual or automatic gearbox, and answers generic OBD-II (SAE J1979) requests over a
 real CAN bus, so any scan tool can read it like a car.
 
 ![ECU Simulator: a vacuum leak driving the fuel trims](docs/images/vacuum_leak_charts.png)
@@ -135,7 +135,7 @@ Real adapter, e.g. CANable with slcan firmware, wired to a female OBD-II connect
 .venv/bin/python -m ecusim --interface slcan --channel /dev/ttyACM0 --bitrate 500000 --start
 ```
 
-Add `--state-dir DIR` to keep ECU memory between runs, `--gearbox automatic` for the automatic (its TCM answers at 0x7E1/0x7E9). Console commands: `on`, `off`, `start`, `pedal <0-100>`, `brake <0-100>`, `select P|R|N|D|M`, `status`, `bus`, `elm`, `speed <x>`, `quit`.
+Add `--state-dir DIR` to keep ECU memory between runs, `--gearbox automatic` for the automatic (its TCM answers at 0x7E1/0x7E9), `--engine 2.0` for the 2.0 L. Console commands: `on`, `off`, `start`, `pedal <0-100>`, `brake <0-100>`, `select P|R|N|D|M`, `status`, `bus`, `elm`, `speed <x>`, `quit`.
 
 ## ELM327 adapter emulation (no CAN hardware)
 

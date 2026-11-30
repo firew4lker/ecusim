@@ -68,7 +68,8 @@ class _Debounce:
 
 
 class TCM:
-    def __init__(self) -> None:
+    def __init__(self, upshift_rpm: float = 6500.0) -> None:
+        self.upshift_rpm = upshift_rpm  # M mode: shifts up itself here, below the engine's rev limiter
         self.dtc = DtcManager(capture=self._capture)
         self.cmd = TcmCommand()
         self.powered = False
@@ -287,7 +288,7 @@ class TCM:
         g = self.gear if self.gear > 0 else 1
         if self.t_since_shift < MIN_SHIFT_GAP_S or self.shift_active > 0.0:
             return g
-        if self._in_gear_rpm(tr, g) > 6500.0 and g < 6:
+        if self._in_gear_rpm(tr, g) > self.upshift_rpm and g < 6:
             return g + 1  # protects the engine at the rev limit
         if want < g and self._in_gear_rpm(tr, want) > 6000.0:
             return g  # refuse a downshift that would over-rev

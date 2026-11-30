@@ -16,7 +16,7 @@ from ..core.signals import Readings
 from ..core.tables import clamp
 from ..plant.air import R_AIR, psi
 from ..sensors import transfer as tf
-from . import cal
+from .cal import Calibration, calibration
 
 if TYPE_CHECKING:
     from .ecm import ECM
@@ -60,7 +60,8 @@ class Check:
 
 
 class InputProcessor:
-    def __init__(self) -> None:
+    def __init__(self, cal: Calibration | None = None) -> None:
+        self.cal = cal or calibration()
         self.reset()
 
     def reset(self) -> None:
@@ -136,7 +137,7 @@ class InputProcessor:
             pr = clamp(r.map_kpa / max(ecm.baro_kpa, 50.0), 0.0, 0.98)
             opening = clamp(tf.v_to_tps_a(r.tps_a_v), 0.0, 1.0)
             if pr < 0.7 and opening > 0.08:
-                cda = cal.THROTTLE_CDA_REST + cal.THROTTLE_CDA_FULL * (1.0 - math.cos(opening * math.pi / 2.0))
+                cda = self.cal.THROTTLE_CDA_REST + self.cal.THROTTLE_CDA_FULL * (1.0 - math.cos(opening * math.pi / 2.0))
                 iat = r.iat_c if 0.1 < r.iat_v < 4.9 else 25.0  # failsafe if the IAT circuit is bad
                 model = cda * ecm.baro_kpa * 1000.0 / math.sqrt(R_AIR * (iat + 273.15)) * psi(pr) * 1000.0
                 ratio = r.maf_gps / model if model > 0.5 else 1.0
@@ -151,7 +152,7 @@ class InputProcessor:
         if running and not maf_bad and not map_bad and r.rpm > 700.0 and abs(ecm._dmap) < 5.0 \
                 and maf_confirmed and not k["maf_rat"].active:
             iat = r.iat_c if 0.1 < r.iat_v < 4.9 else 25.0
-            k_cyl = cal.VE_NOMINAL(r.rpm) * cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * (iat + 273.15 + 15.0))
+            k_cyl = self.cal.VE_NOMINAL(r.rpm) * self.cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * (iat + 273.15 + 15.0))
             pred = (6000.0 + r.maf_gps / 1000.0 / k_cyl) / 1000.0
             k["map_rat"].update(dt, abs(r.map_kpa - pred) > max(15.0, 0.3 * pred), rep)
         elif running and not map_bad and ecm.air.idle_active and r.vss_kmh < 1.0 and r.rpm > 600.0 \
@@ -163,7 +164,7 @@ class InputProcessor:
         if map_bad:
             # MAP substitute from the airflow model
             cyl = r.maf_gps if not maf_bad else 3.0
-            k_cyl = cal.VE_NOMINAL(r.rpm) * cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * 310.0)
+            k_cyl = self.cal.VE_NOMINAL(r.rpm) * self.cal.DISPLACEMENT_M3 * (r.rpm / 120.0) / (R_AIR * 310.0)
             v.map_kpa = clamp((6000.0 + cyl / 1000.0 / k_cyl) / 1000.0, 20.0, ecm.baro_kpa) if r.rpm > 200 else \
                 ecm.baro_kpa
 
@@ -241,7 +242,7 @@ class InputProcessor:
                              testable=not (t_lo or t_hi) and not ecm.act.vent_closed and ecm.evap_request is None)
         k["fan"].update(dt, not r.fan_ok, rep, testable=ecm.act.fan > 0)
         k["vss"].update(dt, r.vss_kmh < 2.0, rep,
-                        testable=running and r.rpm > 1800.0 and ecm.load_rel > 0.3 and not r.clutch_switch
+                        testable=running and r.rpm > 1800.0 and ecm.load_rel > self.cal.VSS_TEST_MIN_LOAD and not r.clutch_switch
                         and not r.neutral_switch and (ecm.gearbox != "automatic" or ecm.drive_engaged))
         k["level_circ"].update(dt, r.fuel_level_v < 0.2 or r.fuel_level_v > 4.8, rep)
         if running:

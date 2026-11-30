@@ -21,6 +21,7 @@ from .elm.emulator import CarLink
 from .elm.manager import ElmManager
 from .obd.can_transport import CanConfig, EcuCanServer
 from .obd.server import ObdServer, ServerConfig, tcm_server
+from .calib.engines import DEFAULT_ENGINE, ENGINES
 from .obd.vehicle_info import TcmInfo, VehicleInfo, vin_is_valid
 from .persistence import StateStore, capture
 from .runtime import RealtimeRunner
@@ -64,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-can", action="store_true", help="no CAN bus (use with an --elm-... switch)")
     ap.add_argument("--gearbox", choices=["manual", "automatic"], default="manual",
                     help="6-speed manual, or 6-speed automatic with its own TCM on the bus (default manual)")
+    ap.add_argument("--engine", choices=list(ENGINES), default=DEFAULT_ENGINE,
+                    help="1.6 L or 2.0 L, each with its own ECU calibration (default 1.6)")
     from .elm.cli_args import add_arguments as add_elm_arguments
 
     add_elm_arguments(ap)
@@ -76,11 +79,12 @@ def main(argv: list[str] | None = None) -> int:
     store = StateStore(args.state_dir) if args.state_dir else None
     kam, nvm = store.load() if store else (None, None)
     if kam or nvm:
-        sim = StateStore.build_sim(kam, nvm, args.ambient, gearbox=args.gearbox)
+        sim = StateStore.build_sim(kam, nvm, args.ambient, gearbox=args.gearbox, engine=args.engine)
         if args.vin is None:
             info = StateStore.vehicle_info(nvm)
     else:
-        sim = Simulator(ambient_c=args.ambient, baro_kpa=args.baro, gearbox=args.gearbox)
+        sim = Simulator(ambient_c=args.ambient, baro_kpa=args.baro, gearbox=args.gearbox, engine=args.engine)
+    info.fit_engine(args.engine)
     runner = RealtimeRunner(sim, time_scale=args.time_scale)
     obd = ObdServer(runner.diag_source, info, ServerConfig(),
                     on_clear=lambda: runner.submit(lambda s: s.ecu.diag.clear()))

@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Engine variants (DESIGN §16): the 1.6 L is the base; a variant is the base plus its overrides.
+
+Each variant changes the physical engine (``EngineSpec``), the ECU calibration that was mapped for it
+(``ecusim.ecu.cal``) and the drivetrain parts matched to it (clutch, torque converter). Everything not listed
+here is shared: same head design, sensors, gearboxes and diagnostic thresholds.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+
+from ..core.tables import Table1D
+from .engine import EngineSpec
+
+DEFAULT_ENGINE = "1.6"
+
+
+@dataclass(frozen=True)
+class EngineVariant:
+    key: str  # "1.6", "2.0": config.json, --engine
+    name: str  # window title, cluster
+    label: str  # Vehicle info choice
+    calid: str  # Mode 09 calibration ID
+    vin_code: str  # VIN positions 6-7 (engine code)
+    spec: dict = field(default_factory=dict)  # EngineSpec overrides (the plant)
+    cal: dict = field(default_factory=dict)  # ECU calibration overrides
+    clutch_max_nm: float = 250.0  # manual gearbox clutch
+    converter_k: float = 200.0  # automatic: torque converter capacity factor at stall, rpm/sqrt(Nm)
+    gear_clutch_nm: float = 450.0  # automatic: gear clutch capacity, turbine side
+    tcm_upshift_rpm: float = 6500.0  # automatic, M mode: upshift below the rev limiter
+
+
+_K20 = 1.999 / 1.598  # displacement ratio, for values that scale with the engine's size
+
+ENGINE_VARIANTS: dict[str, EngineVariant] = {
+    "1.6": EngineVariant(key="1.6", name="1.6 DOHC", label="1.6 L (120 hp)", calid="SIM16DOHC-E0101", vin_code="16"),
+    "2.0": EngineVariant(
+        key="2.0",
+        name="2.0 DOHC",
+        label="2.0 L (145 hp)",
+        calid="SIM20DOHC-E0101",
+        vin_code="20",
+        spec=dict(
+            displacement_m3=1.999e-3,
+            manifold_volume_m3=3.0e-3,
+            throttle_cda_full_m2=2.1e-3,  # 58 mm throttle body
+            inertia_kgm2=0.18,
+            compression_loss_nm=7.5,
+            injector_flow_mg_ms=3.45,  # ECU assumes 3.40
+            coolant_heat_capacity_j_k=27000.0,
+            oil_heat_capacity_j_k=9000.0,
+            exh_manifold_heat_capacity_j_k=1350.0,
+            cat_front_heat_capacity_j_k=190.0,
+            cat_osc_nominal_g=0.75,
+        ),
+        cal=dict(
+            DISPLACEMENT_M3=1.999e-3,
+            MANIFOLD_VOLUME_M3=3.0e-3,
+            FULL_CHARGE_G=1.184 * 0.49975,
+            INJ_FLOW_MG_MS=3.40,
+            THROTTLE_CDA_FULL=2.1e-3,
+            REF_TORQUE_NM=196.0,  # measured peak, as the 1.6's 158
+            IND_TORQUE_FULL_NM=round(178.0 * _K20, 1),
+            REV_LIMIT_CUT=6500.0,
+            REV_LIMIT_RESUME=6400.0,
+            # idle air feed-forward: more friction to overcome (×1.15 of the 1.6's)
+            IDLE_FF_GPS=Table1D([-30, 0, 15, 40, 70, 90], [6.9, 5.5, 4.95, 4.15, 3.45, 3.1]),
+            DRIVE_AIR_GPS=1.25,  # the tighter converter loads the idle more
+            DASHPOT_GPS=3.6,
+            CAT_HEAT_AIR_GPS=3.6,
+            ECT_MODEL_HEAT_J_K=27000.0,
+            EGT_MODEL_FULL_GPS=119.0,
+            VSS_TEST_MIN_LOAD=0.24,
+        ),
+        clutch_max_nm=300.0,
+        converter_k=180.0,
+        gear_clutch_nm=560.0,
+        tcm_upshift_rpm=6300.0,
+    ),
+}
+ENGINES = tuple(ENGINE_VARIANTS)
+
+
+def variant(engine: str) -> EngineVariant:
+    try:
+        return ENGINE_VARIANTS[engine]
+    except KeyError:
+        raise ValueError(f"engine must be one of {ENGINES}") from None
+
+
+def engine_spec(engine: str) -> EngineSpec:
+    """The physical engine for a variant."""
+    return replace(EngineSpec(), **variant(engine).spec)
+
+
+def ecu_calibration(engine: str):
+    """The ECU calibration mapped for a variant (a fresh object: the ECU may hold it for its lifetime)."""
+    from ..ecu.cal import calibration
+
+    return calibration(variant(engine).cal)

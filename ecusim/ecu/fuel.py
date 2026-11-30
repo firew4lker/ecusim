@@ -8,7 +8,7 @@ import math
 
 from ..core.tables import clamp
 from ..plant.fuel import film_params
-from . import cal
+from .cal import Calibration, calibration
 
 # J1979 PID 03 fuel system status
 FS_NONE = 0
@@ -23,7 +23,8 @@ CELL_NAMES = ("idle", "low", "mid", "high")
 
 
 class FuelControl:
-    def __init__(self) -> None:
+    def __init__(self, cal: Calibration | None = None) -> None:
+        self.cal = cal or calibration()
         self.ltft = [0.0, 0.0, 0.0, 0.0]  # keep-alive memory
         self.reset()
 
@@ -110,12 +111,12 @@ class FuelControl:
         cut = False
         if mode == "crank":
             self.status = FS_OL_TEMP
-            lam = cal.LAMBDA_CRANK(ect)
+            lam = self.cal.LAMBDA_CRANK(ect)
             self.closed_loop = False
             self.dfco = self.pe = self.rev_cut = False
         else:
             # Rev limiter (lower in limp home)
-            cut_at = rev_limit if rev_limit is not None else cal.REV_LIMIT_CUT
+            cut_at = rev_limit if rev_limit is not None else self.cal.REV_LIMIT_CUT
             if rpm > cut_at:
                 self.rev_cut = True
             elif rpm < cut_at - 100.0:
@@ -123,7 +124,7 @@ class FuelControl:
 
             # Decel fuel cut
             dfco_ok = (
-                ect > cal.DFCO_MIN_ECT_C
+                ect > self.cal.DFCO_MIN_ECT_C
                 and pedal_pct < 1.0
                 and t_run > 10.0
                 and (rpm > 1800.0 or (vss > 5.0 and rpm > 1300.0))
@@ -134,28 +135,28 @@ class FuelControl:
                     self.dfco = False
                     self.dfco_timer = 0.0
                     self.cl_hold = 1.0
-                    self.cat_purge = cal.CAT_PURGE_MAX_S
+                    self.cat_purge = self.cal.CAT_PURGE_MAX_S
             else:
                 self.dfco_timer = self.dfco_timer + dt if dfco_ok else 0.0
-                if self.dfco_timer > cal.DFCO_DELAY_S:
+                if self.dfco_timer > self.cal.DFCO_DELAY_S:
                     self.dfco = True
 
             # Power enrichment
             if self.pe:
-                if load_rel < cal.PE_EXIT_LOAD or pedal_pct < cal.PE_ENTER_PEDAL - 10.0:
+                if load_rel < self.cal.PE_EXIT_LOAD or pedal_pct < self.cal.PE_ENTER_PEDAL - 10.0:
                     self.pe = False
                     self.pe_timer = 0.0
                     self.cl_hold = 1.0
             else:
-                if load_rel > cal.PE_ENTER_LOAD and pedal_pct > cal.PE_ENTER_PEDAL:
+                if load_rel > self.cal.PE_ENTER_LOAD and pedal_pct > self.cal.PE_ENTER_PEDAL:
                     self.pe_timer += dt
                     if self.pe_timer > 0.5:
                         self.pe = True
                 else:
                     self.pe_timer = 0.0
 
-            self.ase = cal.ASE_INITIAL(ect_start) * math.exp(-t_run / cal.ASE_TAU_S(ect_start))
-            lam_ol = cal.LAMBDA_WARMUP(ect) / (1.0 + self.ase)
+            self.ase = self.cal.ASE_INITIAL(ect_start) * math.exp(-t_run / self.cal.ASE_TAU_S(ect_start))
+            lam_ol = self.cal.LAMBDA_WARMUP(ect) / (1.0 + self.ase)
             self.cl_hold = max(0.0, self.cl_hold - dt)
             if self.cat_purge > 0.0:
                 self.cat_purge = 0.0 if (nb_ready and nb_volts > 0.6) else max(0.0, self.cat_purge - dt)
@@ -163,8 +164,8 @@ class FuelControl:
             cl_ok = (
                 not wb_failed
                 and wb_ready
-                and t_run > cal.CL_DELAY_S(ect_start)
-                and ect >= cal.CL_MIN_ECT_C
+                and t_run > self.cal.CL_DELAY_S(ect_start)
+                and ect >= self.cal.CL_MIN_ECT_C
                 and not self.pe
                 and not self.dfco
                 and not self.rev_cut
@@ -174,24 +175,24 @@ class FuelControl:
             if self.dfco or self.rev_cut:
                 cut = True
                 self.status = FS_OL_DRIVE
-                lam = cal.LAMBDA_WARMUP(ect)
+                lam = self.cal.LAMBDA_WARMUP(ect)
                 self.closed_loop = False
             elif self.pe:
                 self.status = FS_OL_DRIVE
-                lam = min(cal.PE_LAMBDA(rpm), lam_ol)
+                lam = min(self.cal.PE_LAMBDA(rpm), lam_ol)
                 self.closed_loop = False
             elif self.cat_purge > 0.0 and not wb_failed:
                 self.status = FS_OL_DRIVE
-                lam = cal.CAT_PURGE_LAMBDA
+                lam = self.cal.CAT_PURGE_LAMBDA
                 self.closed_loop = False
             elif wb_failed:
                 self.status = FS_OL_FAULT
-                lam = min(lam_ol, cal.FAULT_LAMBDA)
+                lam = min(lam_ol, self.cal.FAULT_LAMBDA)
                 self.closed_loop = False
             elif cl_ok:
                 self.status = FS_CL
                 self.closed_loop = True
-                lam = 1.0 + cal.CAT_HEAT_LEAN * cat_heat + self.dtrim
+                lam = 1.0 + self.cal.CAT_HEAT_LEAN * cat_heat + self.dtrim
             else:
                 self.status = FS_OL_TEMP
                 lam = lam_ol
@@ -201,21 +202,21 @@ class FuelControl:
         if self.closed_loop:
             self.lambda_target_cl = lam
             err = self.wb_filt - lam  # positive = lean -> add fuel
-            self.stft_i = clamp(self.stft_i + cal.STFT_KI * err * dt, -cal.TRIM_LIMIT, cal.TRIM_LIMIT)
-            self.stft = clamp(cal.STFT_KP * err + self.stft_i, -cal.TRIM_LIMIT, cal.TRIM_LIMIT)
-            if ect > cal.LTFT_MIN_ECT_C and not ltft_hold:
-                d = clamp(cal.LTFT_RATE * self.stft_i, -cal.LTFT_MAX_SLEW, cal.LTFT_MAX_SLEW) * dt
-                new = clamp(self.ltft[self.cell] + d, -cal.TRIM_LIMIT, cal.TRIM_LIMIT)
+            self.stft_i = clamp(self.stft_i + self.cal.STFT_KI * err * dt, -self.cal.TRIM_LIMIT, self.cal.TRIM_LIMIT)
+            self.stft = clamp(self.cal.STFT_KP * err + self.stft_i, -self.cal.TRIM_LIMIT, self.cal.TRIM_LIMIT)
+            if ect > self.cal.LTFT_MIN_ECT_C and not ltft_hold:
+                d = clamp(self.cal.LTFT_RATE * self.stft_i, -self.cal.LTFT_MAX_SLEW, self.cal.LTFT_MAX_SLEW) * dt
+                new = clamp(self.ltft[self.cell] + d, -self.cal.TRIM_LIMIT, self.cal.TRIM_LIMIT)
                 d = new - self.ltft[self.cell]
                 self.ltft[self.cell] = new
                 self.stft_i -= d
             if nb_ready and cat_est_c > 400.0 and ect > 60.0:
                 self.dtrim = clamp(
-                    self.dtrim + cal.DTRIM_GAIN * (nb_volts - cal.DTRIM_TARGET_V) * dt,
-                    -cal.DTRIM_LIMIT,
-                    cal.DTRIM_LIMIT,
+                    self.dtrim + self.cal.DTRIM_GAIN * (nb_volts - self.cal.DTRIM_TARGET_V) * dt,
+                    -self.cal.DTRIM_LIMIT,
+                    self.cal.DTRIM_LIMIT,
                 )
-            self.mod = cal.LAMBDA_MOD_AMPL * math.sin(2.0 * math.pi * cal.LAMBDA_MOD_HZ * t)
+            self.mod = self.cal.LAMBDA_MOD_AMPL * math.sin(2.0 * math.pi * self.cal.LAMBDA_MOD_HZ * t)
         else:
             self.stft = 0.0
             self.stft_i = 0.0
@@ -224,7 +225,7 @@ class FuelControl:
 
         # ---- fuel mass and transient compensation
         mult = 1.0 + self.stft + self.ltft[self.cell]
-        desired = 0.0 if cut else cyl_flow_gps / (cal.AFR_STOICH * lam * (1.0 + self.mod)) * mult
+        desired = 0.0 if cut else cyl_flow_gps / (self.cal.AFR_STOICH * lam * (1.0 + self.mod)) * mult
         desired = max(0.0, desired - purge_fuel_gps) if desired > 0.0 else 0.0
         self.desired_gps = desired
         x_e, tau_e = film_params(ect, map_kpa * 1000.0)
@@ -239,7 +240,7 @@ class FuelControl:
             self.pw_ms = 0.0
             return
         self.fuel_mg = inj * 1000.0 / injections_per_s
-        flow = cal.INJ_FLOW_MG_MS * math.sqrt(max(cal.RAIL_KPA + baro_kpa - map_kpa, 50.0) / cal.RAIL_KPA)
-        pw = self.fuel_mg / flow + cal.INJ_DEADTIME_MS(vbatt)
+        flow = self.cal.INJ_FLOW_MG_MS * math.sqrt(max(self.cal.RAIL_KPA + baro_kpa - map_kpa, 50.0) / self.cal.RAIL_KPA)
+        pw = self.fuel_mg / flow + self.cal.INJ_DEADTIME_MS(vbatt)
         cycle_ms = 120000.0 / max(rpm, 1.0)
         self.pw_ms = min(pw, 0.9 * cycle_ms)

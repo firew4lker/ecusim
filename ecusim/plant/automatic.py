@@ -40,7 +40,7 @@ FLUID_COOL_W_K = 80.0  # cooler in the radiator tank, to the coolant
 FLUID_AIR_W_K_PER_MS = 1.0  # extra cooling with road speed (case and pan)
 
 
-def converter_torques(n_p: float, n_t: float) -> tuple[float, float]:
+def converter_torques(n_p: float, n_t: float, k_stall: float = K_STALL) -> tuple[float, float]:
     """(pump torque, turbine torque) in Nm for pump and turbine speeds in rpm.
 
     Pump torque loads the engine; turbine torque drives the gearbox. When the turbine outruns the pump
@@ -51,7 +51,7 @@ def converter_torques(n_p: float, n_t: float) -> tuple[float, float]:
         sr = max(0.0, n_t) / n_p
         cap = 1.0 if sr < 0.6 else max(0.0, (1.0 - sr) / 0.4) ** 0.6
         tr = TR_STALL - (TR_STALL - 1.0) * sr / SR_COUPLING if sr < SR_COUPLING else 1.0
-        t_p = (n_p / K_STALL) ** 2 * cap
+        t_p = (n_p / k_stall) ** 2 * cap
         return t_p, tr * t_p
     if n_t < 1.0:
         return 0.0, 0.0
@@ -73,7 +73,9 @@ class TcmCommand:
 
 
 class AutomaticGearbox:
-    def __init__(self) -> None:
+    def __init__(self, k_stall: float = K_STALL, gear_clutch_nm: float = GEAR_CLUTCH_NM) -> None:
+        self.k_stall = k_stall  # converter matched to the engine (DESIGN §16.4)
+        self.gear_clutch_nm = gear_clutch_nm
         self.gear = 0
         self.ratio = 0.0  # gearbox ratio now (negative in reverse); ramps during a shift
         self.omega_t = 0.0
@@ -119,7 +121,7 @@ class AutomaticGearbox:
     def _clutch_capacity(self) -> float:
         if self.gear == 0:
             return 0.0
-        cap = GEAR_CLUTCH_NM * self.engage * max(0.08, 1.0 - 1.5 * self.low_fluid)  # starved pump, aerated fluid
+        cap = self.gear_clutch_nm * self.engage * max(0.08, 1.0 - 1.5 * self.low_fluid)  # starved pump, aerated fluid
         if self.slip_gear is not None and self.gear == self.slip_gear:
             cap *= max(0.03, 1.0 - self.slip_severity)
         # line pressure follows the TCM's command; with no pressure (engine stopped) nothing is applied
@@ -180,7 +182,7 @@ class AutomaticGearbox:
         w_e = eng.omega
         w_t = self.omega_t
         n_p, n_t = w_e * RPM_PER_RADS, w_t * RPM_PER_RADS
-        t_p, t_t = converter_torques(n_p, n_t)
+        t_p, t_t = converter_torques(n_p, n_t, self.k_stall)
         self.t_pump, self.t_turbine = t_p, t_t
         c_tcc = self._tcc_capacity()
         if self.shifting and self.tcc_stuck != "on":

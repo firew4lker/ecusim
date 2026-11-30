@@ -6,6 +6,8 @@ from __future__ import annotations
 import zlib
 from dataclasses import dataclass
 
+from ..calib.engines import DEFAULT_ENGINE, ecu_calibration, variant
+
 _TRANSLIT = {
     **{str(d): d for d in range(10)},
     **dict(zip("ABCDEFGH", range(1, 9))),
@@ -46,17 +48,21 @@ def with_check_digit(vin: str) -> str:
     return vin[:8] + vin_check_digit(probe) + vin[9:]
 
 
-DEFAULT_VIN = with_check_digit("1SMEC16D0FS000001")
+def default_vin(engine: str = DEFAULT_ENGINE) -> str:
+    """The simulator's VIN for a car with this engine (engine code in positions 6-7)."""
+    return with_check_digit(f"1SMEC{variant(engine).vin_code}D0FS000001")
 
 
-def _calibration_crc() -> int:
-    """CVN: CRC-32 over the ECU calibration tables (changes whenever the calibration changes)."""
-    from ..ecu import cal
+DEFAULT_VIN = default_vin()
 
+
+def _calibration_crc(engine: str = DEFAULT_ENGINE) -> int:
+    """CVN: CRC-32 over the engine's ECU calibration tables (changes whenever the calibration changes)."""
+    cal = vars(ecu_calibration(engine))
     parts = []
-    for name in sorted(dir(cal)):
+    for name in sorted(cal):
         if name.isupper():
-            v = getattr(cal, name)
+            v = cal[name]
             if hasattr(v, "xs"):
                 v = (getattr(v, "xs"), getattr(v, "ys", None), getattr(v, "z", None))
             parts.append(f"{name}={v!r}")
@@ -70,6 +76,7 @@ class VehicleInfo:
     ecu_acronym: str = "ECM"
     ecu_name: str = "EngineControl"
     region: str = "eu"
+    engine: str = DEFAULT_ENGINE  # which engine's calibration the ECM carries (DESIGN §16)
 
     def __post_init__(self) -> None:
         self.vin = self.vin.upper()
@@ -94,7 +101,17 @@ class VehicleInfo:
 
     @property
     def cvn_bytes(self) -> bytes:
-        return _calibration_crc().to_bytes(4, "big")
+        return _calibration_crc(self.engine).to_bytes(4, "big")
+
+    def fit_engine(self, engine: str) -> None:
+        """The ECM now carries ``engine``'s calibration: the calibration ID and the VIN follow it, unless the
+        user has set their own."""
+        old, new = variant(self.engine), variant(engine)
+        if self.calid == old.calid:
+            self.calid = new.calid
+        if self.vin == default_vin(old.key):
+            self.vin = default_vin(new.key)
+        self.engine = engine
 
     @property
     def ecu_name_bytes(self) -> bytes:

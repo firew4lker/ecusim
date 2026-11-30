@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from ..calib.engine import _MBT_LOAD, _MBT_RPM, MBT, VE_RPM, klsa_deg
 from ..core.tables import Table1D, Table2D
 
@@ -126,6 +128,16 @@ NB_DEWPOINT_CAT_C = 200.0
 NB_DEWPOINT_HOLD_S = 10.0
 NB_READY_C = 350.0
 
+# --- Exhaust temperature model (catalyst estimate): airflow at full load ----------------------
+EGT_MODEL_FULL_GPS = 95.0
+
+# --- Vehicle speed plausibility (P0500): pulling in gear, yet no speed signal ---------------------
+VSS_TEST_MIN_LOAD = 0.30  # relative load; a bigger engine does the same driving at a lower load
+
+# --- Thermostat monitor (P0128): the ECU's model of the coolant warming up ----------------------
+ECT_MODEL_HEAT_J_K = 24000.0
+ECT_MODEL_LOSS_W_K = 15.0
+
 # --- Cooling fan ------------------------------------------------------------------------------
 FAN_LOW_ON, FAN_LOW_OFF = 98.0, 94.0
 FAN_HIGH_ON, FAN_HIGH_OFF = 105.0, 101.0
@@ -153,3 +165,17 @@ KNOCK_FAILSAFE_DEG = 5.0
 
 # --- Purge --------------------------------------------------------------------------------------
 PURGE_MIN_RUN_S = 60.0
+
+
+# --- Calibration objects (DESIGN §16.3) ---------------------------------------------------------
+class Calibration(SimpleNamespace):
+    """One engine's ECU calibration: the constants above (the 1.6 L) with the variant's overrides applied."""
+
+
+def calibration(overrides: dict | None = None) -> Calibration:
+    values = {n: v for n, v in globals().items() if n.isupper()}
+    unknown = set(overrides or {}) - set(values)
+    if unknown:
+        raise KeyError(f"unknown calibration names: {sorted(unknown)}")
+    values.update(overrides or {})
+    return Calibration(**values)

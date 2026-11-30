@@ -1026,7 +1026,7 @@ engine family: same layout (4 cylinders, DOHC, port injection, same sensors and 
 |---|---|---|
 | Displacement | 1,598 cc | 1,999 cc |
 | Peak torque (PID 63 reference) | ≈ 158 Nm | ≈ 196 Nm |
-| Peak power | ≈ 92 kW (125 hp) | ≈ 112 kW (152 hp) |
+| Peak power | ≈ 90 kW (120 hp) | ≈ 109 kW (146 hp) |
 | Throttle body | 52 mm | 58 mm |
 | Intake manifold | 2.5 L | 3.0 L |
 | Injectors (at 300 kPa) | 2.75 mg/ms | 3.45 mg/ms |
@@ -1059,11 +1059,17 @@ Today the ECU calibration is module constants (`ecusim/ecu/cal.py`, ~90 names) a
 ### 16.4 Things the bigger engine changes on purpose
 - **MAF range:** the same 150 g/s sensor fits. Peak airflow at full load is ≈ 120 g/s warm (4.2 V) and
   ≈ 145 g/s at −20 °C (4.5 V), below the 4.8 V *circuit high* limit (the 1.6: 96 / 115 g/s). A test keeps it so.
-- **Idle air:** the feed-forward airflow (`IDLE_FF_GPS`, cat-heating and dashpot air) scales with friction
-  (≈ +20 %); the idle PI gains stay.
+- **Idle air:** the feed-forward airflow scales with friction: `IDLE_FF_GPS` +15 %, cat-heating and dashpot
+  air +20 %, so the idle integrator sits near zero when warm, as on the 1.6; the idle PI gains stay.
 - **Converter:** a tighter converter (lower K) keeps the stall speed near the 1.6's, as a real converter is
   matched to its engine; gear-clutch capacity is checked against the 2.0's turbine torque.
-- **Torque PIDs:** 61/62/8E are percentages of the new reference torque; PID 63 reports ≈ 196 Nm.
+- **Torque PIDs:** 61/62/8E are percentages of the new reference torque; PID 63 reports 196 Nm.
+- **ECU models of the engine:** the thermostat monitor's coolant warm-up model (P0128, heat capacity) and the
+  exhaust temperature model behind the catalyst estimate (full-load airflow) are calibration values, so the 2.0's
+  larger coolant volume does not set a false P0128 after a cold start.
+- **Automatic, M mode:** the TCM shifts up by itself at 6,300 rpm instead of 6,500, below the 2.0's limiter.
+- **VSS plausibility (P0500):** tested above 30 % relative load on the 1.6 and 24 % on the 2.0, which does the
+  same driving at a lower relative load.
 - **Window title, cluster and docs:** "1.6 DOHC" becomes the fitted engine's name.
 
 ### 16.5 Verification
@@ -1071,6 +1077,9 @@ Today the ECU calibration is module constants (`ecusim/ecu/cal.py`, ~90 names) a
 - 2.0 tests: cold and warm start; idle 750 ± 50 rpm with stable trims; full-load torque 190–200 Nm and
   no MAF code at −20 °C full throttle (MAF below 4.7 V); rev limiter at 6,500 rpm; stall test 2,300–2,600 rpm; 0–100 km/h
   quicker than the 1.6 with both gearboxes.
-- Fault sweep on the 2.0 with the manual and with the automatic: every fault sets its expected codes.
+- Fault sweep on the 2.0 with the manual and with the automatic: every fault sets its expected codes
+  (`tools/fault_sweep.py --engine 2.0 [--automatic]`). Result: the same codes as the 1.6, except that a 40 % dirty
+  MAF also misfires on the 2.0: it runs lean (λ ≈ 1.45) during open-loop accelerations, as the 1.6 does, but for
+  longer.
 - OBD: CALID, CVN and PID 63 follow the fitted engine; changing the engine with the key off clears the
   ECM's codes and readiness, and is refused with the key on.

@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from ..obd.can_transport import CanConfig
 from ..obd.pids import MODE01
+from ..calib.engines import ENGINE_VARIANTS
 from ..obd.vehicle_info import OBD_STANDARD, vin_is_valid, with_check_digit
 from .controller import SimController
 
@@ -609,7 +610,20 @@ class VehicleInfoPanel(QWidget):
         grow = QHBoxLayout()
         grow.addWidget(self.gearbox, 1)
         grow.addWidget(fit)
+        self.engine = QComboBox()
+        for v in ENGINE_VARIANTS.values():
+            self.engine.addItem(v.label, v.key)
+        self.engine.setCurrentIndex(max(0, self.engine.findData(ctl.engine)))
+        fit_e = QPushButton("Fit engine")
+        fit_e.clicked.connect(self._fit_engine)
+        self.engine_state = QLabel("")
+        self.engine_state.setWordWrap(True)
+        erow = QHBoxLayout()
+        erow.addWidget(self.engine, 1)
+        erow.addWidget(fit_e)
         gform = QFormLayout()
+        gform.addRow("Engine", erow)
+        gform.addRow("", self.engine_state)
         gform.addRow("Gearbox", grow)
         gform.addRow("", self.gearbox_state)
         gbox = QGroupBox("Car")
@@ -647,6 +661,22 @@ class VehicleInfoPanel(QWidget):
         self.gearbox_state.setText("Fitted. The automatic adds a TCM on the diagnostic bus (0x7E1 / 0x7E9)."
                                    if want == "automatic" else "Fitted.")
 
+    def _fit_engine(self) -> None:
+        want = self.engine.currentData()
+        if want == self.ctl.engine:
+            self.engine_state.setText("Already fitted.")
+            return
+        if self.ctl.latest.get("key", 0) >= 2 or self.ctl.latest.get("rpm", 0.0) > 50.0:
+            self.engine_state.setText("<span style='color:#d55'>Switch the ignition OFF first.</span>")
+            return
+        self.ctl.set_engine(want)
+        info = self.ctl.info
+        self.vin.setText(info.vin)
+        self.calid.setText(info.calid)
+        self.cvn.setText(info.cvn_bytes.hex().upper())
+        self.engine_state.setText("Fitted with its own ECU calibration: the engine's codes, learned values and "
+                                  "readiness start again (drive a cycle to complete the monitors).")
+
     def _apply(self) -> None:
         vin = self.vin.text().upper()
         if len(vin) != 17 or any(c in "IOQ" for c in vin) or not vin.isalnum():
@@ -657,6 +687,8 @@ class VehicleInfoPanel(QWidget):
         info.calid = self.calid.text()
         info.ecu_name = self.ecu_name.text()
         info.region = self.region.currentText()
+        self.ctl.obd_tcm.info.vin = vin  # one car, one VIN in both modules
+        self.ctl.obd_tcm.info.region = info.region
         self.ctl.runner.submit(lambda s, r=info.region: setattr(s.ecu, "region", r))
         self.applied.setText("<span style='color:#3c3'>applied</span>")
 
