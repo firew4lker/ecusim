@@ -876,6 +876,7 @@ ecu/
 | M7 | ELM327 adapter emulation (§7.7): TCP, pty, serial, Bluetooth, each switchable | python-OBD works over TCP and pty; an Android app works over Wi-Fi and Bluetooth; a Windows app works through com0com |
 | M8 | Automatic gearbox with torque converter and TCM as a second diagnostic module (§15) | Stall test, shifts, lock-up and creep tests pass; scan tools and the ELM327 emulation see both modules; every transmission fault sets its codes |
 | M9 | Selectable engine: 1.6 L or 2.0 L, each with its own ECU calibration (§16) | The 1.6 results are unchanged; the 2.0 passes the start, idle, full-load and stall tests; every fault sets its codes on both engines with both gearboxes |
+| M10 | 1.6 L common-rail turbo diesel (Euro 5: oxidation catalyst + DPF, VGT, EGR, glow plugs) with diesel OBD (§17) | Cold and warm starts with glow plugs, boost and rail pressure follow their setpoints, a DPF regeneration runs end to end; diesel PIDs and the compression-ignition readiness set read correctly in python-OBD; every diesel fault sets its codes with both gearboxes; the petrol results are unchanged |
 
 ---
 
@@ -1083,3 +1084,182 @@ Today the ECU calibration is module constants (`ecusim/ecu/cal.py`, ~90 names) a
   longer.
 - OBD: CALID, CVN and PID 63 follow the fitted engine; changing the engine with the key off clears the
   ECM's codes and readiness, and is refused with the key on.
+
+---
+
+## 17. Common-rail turbo diesel (M10)
+
+**Goal:** a third engine choice, a **1.6 L common-rail turbo diesel** of around 2014 (Euro 5), so the simulator
+teaches the diesel systems a technician meets: **variable-geometry turbo, common rail, glow plugs, EGR,
+oxidation catalyst and diesel particulate filter (DPF)**, with the generic OBD a scan tool reads from a diesel.
+Euro 6 SCR / AdBlue (NOx sensors, dosing) is left for later (§17.12).
+
+### 17.1 Choosing it
+*Vehicle info → Engine:* **1.6 L CR turbo diesel**, a variant of §16 (`"1.6d"`, `--engine 1.6d`), fitted the same
+way (ignition off, a reflash: the ECM's memory starts empty). Unlike the 1.6 / 2.0 it is a different **engine
+family**: the variant selects the diesel plant and the diesel ECM strategy instead of only overriding numbers.
+Both gearboxes: the manual with a 280 Nm-rated clutch and a taller final drive; the automatic with a converter
+matched to the diesel's low-speed torque (stall ≈ 2,000 rpm).
+
+### 17.2 The engine
+| | |
+|---|---|
+| Displacement, layout | 1,598 cc, 4 cylinders, 16 valves, compression 16:1 |
+| Output | ≈ 85 kW (115 hp) at 3,750 rpm; ≈ 270 Nm from 1,750 to 2,500 rpm |
+| Speeds | idle 800 rpm (≈ 950 cold); governor from 4,500, fuel off at 5,000 rpm |
+| Fuel | common rail, 250 bar at idle to 1,800 bar at full load; solenoid injectors, pilot + main + post injection |
+| Air | variable-geometry turbo, ≈ 2.4 bar absolute boost, intercooler, EGR with cooler, intake throttle |
+| Exhaust | oxidation catalyst (DOC) and DPF in one can close to the turbo, wideband O2 sensor before it |
+| Start | glow plugs, one per cylinder, driven by a glow-plug control module |
+
+Identity: CALID `SIM16CRTD-D0101`, engine code `D6` in the VIN, Mode 01 PID **51 = 4 (diesel)**.
+
+### 17.3 Plant (`ecusim/plant/diesel/`)
+- **Combustion:** torque from the injected quantity (mg/stroke) and injection timing, no throttling losses;
+  λ from ≈ 1.2 at full load to > 6 at idle. Too little air for the fuel (λ < ≈ 1.15) gives **smoke** and no
+  more torque; the smoke is visible in the soot rate and the λ PID.
+- **Ignition by compression:** a cylinder fires when the compression temperature (from intake temperature,
+  cranking speed, glow-plug temperature) exceeds the fuel's ignition point. Cold and slow cranking without
+  glow plugs misfires until the engine warms; a dead plug makes its cylinder rough for the first minute.
+- **Common rail:** rail volume and pressure from the high-pressure pump (driven by the engine, ≈ 1:2), the
+  **inlet metering valve** (sets how much fuel the pump compresses), the **pressure-control valve** on the rail
+  (relief), injector consumption and leak-back. Cranking must build ≈ 150 bar before injection is allowed.
+- **Turbocharger:** shaft speed (to ≈ 200,000 rpm) from turbine power minus compressor power and bearing
+  losses; turbine flow area set by the **VGT vanes** (closed = more boost at low speed, more back-pressure);
+  compressor pressure ratio and efficiency from a simple map; real **turbo lag**. Intercooler outlet
+  temperature from road speed and charge flow.
+- **EGR:** flow through the valve from exhaust back-pressure minus boost; cooled; it displaces fresh air, so
+  the MAF reading falls as EGR opens. The intake throttle closes a little to drive EGR at light load.
+- **DOC:** burns HC and CO; post-injected fuel releases heat in it (raises the DPF inlet temperature).
+- **DPF:** soot mass (g) from engine-out soot; **passive** burn above ≈ 300 °C (NO₂), **active** above
+  ≈ 580 °C (O₂); ash grows slowly and is never burnt. **Differential pressure** from exhaust flow, soot and
+  ash (≈ 1–3 kPa clean at cruise, 15–25 kPa loaded at high flow).
+- **Glow plugs:** tip temperature from power and cylinder cooling; ≈ 1,000 °C in 2–3 s.
+- **Thermal:** a diesel warms up slowly (little waste heat at light load); the coolant model takes the
+  smaller heat input into account.
+
+### 17.4 Sensors and actuators
+New sensors (each with circuit faults like the petrol ones): **rail pressure** (0.5–4.5 V, 0–2,000 bar),
+**boost pressure + charge air temperature** (0.5–4.5 V, 20–300 kPa), **DPF differential pressure**
+(0.5–4.5 V, 0–100 kPa), **exhaust temperature** ×3 (before the turbo, before the DOC, before the DPF),
+**fuel temperature**, **EGR valve position**, **VGT position**. Kept: MAF, wideband O2 (before the DOC),
+coolant, oil, intake air, pedal, crank and cam, battery. Not on the diesel: knock, narrow-band O2, EVAP
+pressure, the second throttle track.
+
+Actuators: injectors (quantity and timing per pulse), inlet metering valve, rail pressure-control valve,
+VGT, EGR valve, intake throttle, glow-plug module (with a diagnostic line, so it reports a failed plug).
+
+### 17.5 ECU strategy (`ecusim/ecu/diesel/`)
+- **Torque structure:** pedal → torque request → injected quantity, limited by the **smoke limiter** (minimum
+  λ from the MAF and boost), the torque limiter, the TCM's torque reduction, and the governor at high rpm.
+- **Idle:** speed control by fuel quantity (no throttle), with A/C and drive-engaged feed-forward.
+- **Rail pressure:** setpoint map (rpm × quantity), closed loop on the metering valve; the pressure-control
+  valve for fast pressure drops and cold fuel.
+- **Boost:** setpoint map, closed loop on the VGT with a feed-forward position; overboost protection.
+- **EGR:** MAF setpoint map (rpm × quantity); the EGR valve (and the intake throttle at light load) trims
+  the measured MAF to it; EGR off when cold, at full load and during regeneration.
+- **Injection:** pilot (noise), main, timing by rpm, quantity and coolant temperature; **cylinder balance**
+  at idle (per-cylinder corrections from crankshaft speed, as a real diesel ECU learns them).
+- **Glow plugs:** pre-glow 0–8 s by coolant temperature (lamp on), glow during cranking, post-glow up to
+  3 min below ≈ 20 °C.
+- **DPF management:** a **soot model** (from fuel used, driving and the differential pressure, the larger of
+  the two); **active regeneration** at ≈ 80 % load target: post-injection, intake throttle, EGR off, raised
+  idle, until the soot model is near zero; the DPF lamp when it cannot regenerate (short trips). A
+  **service regeneration** from the Diagnostics tab, as a scan tool's service function would start.
+
+### 17.6 Generic OBD on the diesel
+- **PID 01** reports *compression ignition* and the diesel monitor set: **NMHC catalyst** (the DOC),
+  **boost pressure**, **exhaust gas sensor**, **PM filter**, **EGR**; misfire, fuel system and comprehensive
+  components as before. No catalyst / O2 / EVAP / heated catalyst / secondary air bits.
+- **Live PIDs added:** 23 rail pressure; 2C/2D commanded EGR and EGR error; 5D injection timing; 5E fuel rate;
+  69 commanded/actual EGR; 6A commanded intake air flow; 6B EGR temperature; 6D fuel pressure control
+  (commanded/actual rail pressure, fuel temperature); 70 boost pressure control (commanded/actual); 71 VGT
+  control (commanded/actual position); 74 turbo speed; 75 turbo inlet/outlet temperatures; 77 charge air
+  temperature; 78 exhaust temperatures (bank 1, sensors 1–3); 7A DPF (differential pressure); 7C DPF
+  temperature; 8B aftertreatment status (regeneration in progress, normalised trigger); 87 manifold pressure
+  wide range (boost above 255 kPa); A2 cylinder fuel rate; 65 includes the **glow-plug lamp** bit.
+- **Not supported on the diesel:** 03 fuel system status, 06–09 fuel trims, 0E timing advance, 14/15 narrow-band
+  O2, 2E/32 EVAP. The supported-PID bitmaps follow the fitted engine, as on a real car.
+- **Mode 06:** test results for boost (overboost / underboost), EGR flow, rail pressure, the DOC, the DPF
+  (efficiency from differential pressure vs flow) and the wide-range O2 sensor, using the J1979 diesel
+  monitor IDs (exact MID / TID pairs fixed during implementation).
+- **Misfire** is monitored at idle (as OBD requires on diesels), from the cylinder-balance corrections and
+  crankshaft speed.
+
+### 17.7 Diesel codes
+| Code | Meaning | Set by |
+|---|---|---|
+| P0087 / P0088 | Rail pressure too low / too high | actual vs setpoint, metering valve at its limit |
+| P0093 | Fuel system large leak | pressure falls faster than injection explains |
+| P0191–P0193 | Rail pressure sensor range / low / high | sensor faults |
+| P0001–P0003 | Fuel volume (metering valve) regulator circuit | actuator faults |
+| P0234 / P0299 | Overboost / underboost | boost vs setpoint for > 5 s |
+| P2263 | Boost system performance | slow response to a step in the setpoint |
+| P0236–P0238 | Boost sensor range / low / high | sensor faults |
+| P0045 / P2563 | VGT actuator circuit / position sensor | actuator faults |
+| P0380, P0671–P0674 | Glow plug circuit / cylinder 1–4 | glow-plug module diagnosis |
+| P0401 / P0402 | EGR flow insufficient / excessive | MAF vs setpoint with the valve at its limit |
+| P0403, P0405 / P0406 | EGR control / position sensor | actuator and sensor faults |
+| P0420 | Oxidation catalyst efficiency | too little heat release during post-injection |
+| P2002 | DPF efficiency below threshold | differential pressure too low for the flow (cracked or removed) |
+| P2463 | DPF soot accumulation | soot model over the limit, regeneration not possible |
+| P2459 | DPF regeneration frequency | regenerations too close together |
+| P2452–P2455 | DPF pressure sensor circuit / range / low / high | sensor faults and implausible at standstill |
+| P0544, P2031, P2032 | Exhaust temperature sensor circuits | sensor faults |
+| P0182 / P0183 | Fuel temperature sensor | sensor faults |
+| P0263, P0266, P0269, P0272 | Cylinder 1–4 contribution / balance | balance correction at its limit |
+| P0101 | MAF range / performance | MAF vs the boost-and-speed model |
+
+### 17.8 Faults to inject
+Boost leak after the intercooler (severity), VGT stuck open / closed / sticking, weak high-pressure pump,
+leaking injector (return flow), injector delivering too much / too little (one cylinder), rail pressure sensor
+faults, metering valve stuck, glow plug open (one cylinder) and glow-plug module failure, EGR stuck open /
+closed, blocked DPF (heavy soot or ash), cracked / removed DPF, DPF pressure pipe off or blocked, exhaust
+temperature sensor faults, dirty MAF, intake restriction. The petrol-only faults (spark, knock, EVAP, O2
+heaters, catalyst oxygen storage) are hidden on the diesel, as the transmission faults are on the manual.
+
+### 17.9 User interface
+- **Cluster:** glow-plug lamp (amber coil) and DPF lamp; tachometer red zone from 4,500 rpm. Start sequence:
+  key on, wait for the glow-plug lamp, then crank.
+- **Live data / charts:** the diesel values (boost and VGT, rail pressure and both valves, EGR and MAF
+  setpoint, injected quantity, injection timing, glow-plug state, exhaust temperatures, soot load, DPF
+  differential pressure, regeneration state, cylinder-balance corrections) and presets: *Boost*, *Rail
+  pressure*, *EGR*, *DPF / regeneration*, *Glow plugs / cold start*.
+- **Diagnostics:** *Start DPF regeneration* (service), next to *Clear codes*.
+- **Environment:** a **soot-load preset** (empty / normal / needs regeneration / blocked) so regeneration can
+  be shown without hours of driving; the time-scale control speeds up the regeneration itself.
+- **Sound:** a diesel voice: harder combustion knock (strongest cold and at idle), turbo whistle rising with
+  shaft speed, the injector tick, a quieter overrun; the petrol voice is unchanged.
+
+### 17.10 Code structure
+The diesel is a second engine family next to the petrol one, sharing everything around it:
+- `Plant` builds the petrol or the diesel engine parts from the variant's family; `Readings` and
+  `Actuators` gain the diesel channels (unused on the petrol, and the other way round).
+- `DieselECM` shares the ECM's modes, inputs framework, diagnostics, DTC manager, freeze frame and KAM; its
+  controllers and monitors are the diesel set. The OBD server takes the supported PIDs and the PID 01 layout
+  from the ECM.
+- The fault catalogue gains a `family` filter like the gearbox one (`needs`).
+
+### 17.11 Teaching scenarios
+Cold start at −10 °C with a dead glow plug (long crank, rough running, P0671); a boost leak (underboost P0299,
+smoke-limited power, MAF vs boost on the chart); a VGT stuck closed (overboost P0234) and stuck open (lag,
+P0299); a weak high-pressure pump (P0087, long cranking, cutting out at full load); watching an active
+regeneration (post-injection, temperatures climbing, soot falling, raised idle) and why short trips block it
+(P2463, DPF lamp); a cracked DPF (P2002, differential pressure near zero); a DPF pressure pipe off (P2454);
+EGR stuck open (smoke, low MAF, P0402).
+
+### 17.12 Later (not in M10)
+Euro 6 SCR with AdBlue (NOx sensors before / after, dosing, PIDs 83 / 85 / 8B extension, P20xx codes), a lean
+NOx trap, a wastegate turbo option, the 2.0 diesel, UDS service functions (injector coding, DPF reset).
+
+### 17.13 Verification
+- Starts: warm; cold at −10 °C with and without glow plugs (start time, smoke, misfire at idle settling);
+  cranking builds rail pressure before injection.
+- Steady state: idle 800 ± 30 rpm; full-load torque 260–280 Nm at 2,000 rpm, ≈ 85 kW at 3,750 rpm; boost and
+  rail pressure within 5 % of their setpoints in steady state; turbo lag (boost reaches 90 % of the setpoint
+  1–2 s after a step from light load at 2,000 rpm).
+- EGR lowers the MAF to its setpoint at part load and closes at full load; λ never below the smoke limit.
+- A full active regeneration: DPF inlet ≥ 580 °C, soot model and differential pressure fall, ends by itself.
+- OBD: python-OBD reads the diesel PIDs, PID 01 decodes as compression ignition with the diesel monitors, the
+  supported-PID bitmaps change when the engine is changed.
+- Fault sweep with the diesel on both gearboxes: every diesel fault sets its codes; the petrol sweeps unchanged.
