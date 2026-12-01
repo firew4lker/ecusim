@@ -47,8 +47,10 @@ if ($LASTEXITCODE -ne 0) {
 
 # 3. Dependencies (required ones in one step, so a failure stops the build)
 Invoke-Checked $venvPy @("-m", "pip", "install", "--upgrade", "pip") "Upgrading pip"
+# PySide6 is pinned: 6.12.1 fails to load QtCore on Windows systems with an older Visual C++ runtime (Python 3.11's
+# own vcruntime140.dll is found first). Raise the pin only after a build with the new version has been tested.
 Invoke-Checked $venvPy @("-m", "pip", "install", "--upgrade",
-    "python-can>=4.3", "msgpack", "pyserial", "PySide6", "pyqtgraph", "numpy", "pyinstaller") "Installing dependencies"
+    "python-can>=4.3", "msgpack", "pyserial", "PySide6==6.12.0", "pyqtgraph", "numpy", "pyinstaller") "Installing dependencies"
 
 # Optional: CANable/candleLight through libusb (the gs_usb backend). PCAN, Kvaser and slcan work without it.
 & $venvPy -m pip install --upgrade gs_usb pyusb libusb-package
