@@ -11,6 +11,12 @@ if [ ! -x "$VENV/bin/python" ]; then
     "$PY" -m venv "$VENV"
 fi
 "$VENV/bin/python" -m pip install -q --upgrade "python-can>=4.3" msgpack pyserial gs_usb jeepney PySide6 pyqtgraph pyinstaller
+# PySide6 is several pip packages sharing one folder; upgrading them can delete PySide6/__init__.py. Repair if so.
+if ! "$VENV/bin/python" -c "import PySide6, sys; sys.exit(PySide6.__file__ is None)"; then
+    v=$("$VENV/bin/python" -m pip show PySide6 | sed -n 's/^Version: //p')
+    "$VENV/bin/python" -m pip install -q --force-reinstall --no-deps "PySide6==$v" "PySide6_Essentials==$v" \
+        "PySide6_Addons==$v" "shiboken6==$v"
+fi
 
 # Qt plugins the app never uses but which drag in large dependency trees:
 #  - GTK3 platform theme: libgtk-3, a second ICU, cairo, ... (the app uses its own Fusion style)
