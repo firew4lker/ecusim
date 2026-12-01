@@ -129,6 +129,11 @@ def main(argv: list[str] | None = None) -> int:
 
     def status() -> None:
         d = runner.latest
+        if d.get("diesel"):
+            print(f"t={d['t']:.1f}s rpm={d['rpm']:.0f} ect={d['ect_c']:.1f}°C boost={d['map_kpa']:.1f}kPa "
+                  f"maf={d['maf_gps']:.2f}g/s q={d['q_mg']:.1f}mg rail={d['rail_bar']:.0f}bar "
+                  f"egr={d['egr_cmd']:.0f}% soot={d['soot_est']:.1f}g regen={int(d['regen'])}")
+            return
         print(f"t={d['t']:.1f}s rpm={d['rpm']:.0f} ect={d['ect_c']:.1f}°C map={d['map_kpa']:.1f}kPa "
               f"maf={d['maf_gps']:.2f}g/s spark={d['spark_deg']:.1f}° stft={d['stft_pct']:+.1f}% "
               f"ltft={d['ltft_pct']:+.1f}% fuel_status={int(d['fuel_status'])} cat={d['cat_est_c']:.0f}°C")

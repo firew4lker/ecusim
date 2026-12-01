@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from ..obd.can_transport import CanConfig
 from ..obd.pids import MODE01
 from ..calib.engines import ENGINE_VARIANTS
+from ..obd.pids import DIESEL_ONLY_PIDS
 from ..obd.vehicle_info import OBD_STANDARD, vin_is_valid, with_check_digit
 from .controller import SimController
 
@@ -109,9 +110,54 @@ INTERNAL = [
     ("line_kpa", "TCM: line pressure", "kPa", False),
     ("tft", "Fluid temperature (true)", "°C", True),
     ("tcc_locked", "Lock-up clutch gripping (true)", "0-1", True),
+    # diesel (shown only when fitted): DESIGN §17.9
+    ("q_mg", "Injected quantity", "mg/stroke", False),
+    ("q_driver", "Driver's demand quantity", "mg/stroke", False),
+    ("q_smoke", "Smoke limit quantity", "mg/stroke", False),
+    ("soi_deg", "Main injection timing", "° BTDC", False),
+    ("post_mg", "Post-injection", "mg/stroke", False),
+    ("rail_bar", "Rail pressure", "bar", False),
+    ("rail_set", "Rail pressure setpoint", "bar", False),
+    ("metering_pct", "Inlet metering valve", "%", False),
+    ("pcv_pct", "Pressure-control valve", "%", False),
+    ("boost_set", "Boost setpoint", "kPa", False),
+    ("vgt_cmd", "VGT command (closed = boost)", "%", False),
+    ("egr_cmd", "EGR valve command", "%", False),
+    ("maf_set", "MAF setpoint (EGR control)", "g/s", False),
+    ("intake_throttle", "Intake throttle", "%", False),
+    ("charge_c", "Charge air temperature", "°C", False),
+    ("glow", "Glow plugs on", "0/1", False),
+    ("egt1_c", "Exhaust temp before turbo", "°C", False),
+    ("egt2_c", "Exhaust temp before DOC", "°C", False),
+    ("egt3_c", "Exhaust temp before DPF", "°C", False),
+    ("dpf_dp", "DPF differential pressure", "kPa", False),
+    ("soot_est", "DPF soot (ECU estimate)", "g", False),
+    ("regen", "DPF regeneration active", "0/1", False),
+    ("balance_1", "Cylinder balance 1", "mg", False),
+    ("balance_2", "Cylinder balance 2", "mg", False),
+    ("balance_3", "Cylinder balance 3", "mg", False),
+    ("balance_4", "Cylinder balance 4", "mg", False),
+    ("fuel_temp_c", "Fuel temperature", "°C", False),
+    ("rail_true", "Rail pressure (true)", "bar", True),
+    ("boost_true", "Boost (true)", "kPa", True),
+    ("p3_kpa", "Exhaust manifold pressure (true)", "kPa", True),
+    ("turbo_krpm", "Turbo speed (true)", "x1000 rpm", True),
+    ("vgt_pos", "VGT vane position (true)", "%", True),
+    ("egr_rate", "EGR rate (true)", "%", True),
+    ("glow_tip_c", "Glow plug tip temp (true)", "°C", True),
+    ("doc_c", "DOC temperature (true)", "°C", True),
+    ("dpf_c", "DPF temperature (true)", "°C", True),
+    ("soot_g", "DPF soot (true)", "g", True),
+    ("ash_g", "DPF ash (true)", "g", True),
+    ("q_true", "Delivered quantity (true)", "mg/stroke", True),
 ]
 AUTO_ONLY = {"tcm_gear", "gear_ratio_meas", "tss_rpm", "oss_rpm", "tcc_slip", "tcc_cmd", "torque_red", "tft_read",
              "line_kpa", "tft", "tcc_locked"}
+_DIESEL_START = next(i for i, row in enumerate(INTERNAL) if row[0] == "q_mg")
+DIESEL_ONLY = {row[0] for row in INTERNAL[_DIESEL_START:]}
+PETROL_ONLY = {"pw_ms", "spark_deg", "lambda_cmd", "stft_pct", "ltft_pct", "dtrim", "cat_heat", "vvt_deg",
+               "throttle_pct", "lambda_true", "mbt_deg", "osc_state", "cat_c", "egt_c"}
+PETROL_PIDS = frozenset(set(MODE01) - DIESEL_ONLY_PIDS)
 
 
 class LiveDataPanel(QWidget):
@@ -159,19 +205,28 @@ class LiveDataPanel(QWidget):
 
     def _apply_truth(self, on: bool) -> None:
         auto = bool(self.ctl.latest.get("automatic"))
+        diesel = bool(self.ctl.latest.get("diesel"))
         for row, (k, _label, _unit, is_truth) in enumerate(INTERNAL):
             self.internal.setRowHidden(row, (is_truth and not on) or (k in AUTO_ONLY and not auto)
-                                       or (k in ("clutch_torque", "gear") and auto))
+                                       or (k in ("clutch_torque", "gear") and auto)
+                                       or (k in DIESEL_ONLY and not diesel) or (k in PETROL_ONLY and diesel))
+        # the generic OBD table lists what the fitted engine's ECM supports (and the TCM's gear)
+        pids = self.ctl.latest_diag.get("mode01_pids") or PETROL_PIDS
+        for row, pid in enumerate(self.pids):
+            self.obd.setRowHidden(row, pid not in pids and pid != 0xA4)
 
     def refresh(self) -> None:
         d = dict(self.ctl.latest_diag, obd_standard=self.ctl.info.obd_standard)
         tcm = self.ctl.runner.latest_tcm
         powered = d.get("powered", False)
-        auto = bool(self.ctl.latest.get("automatic"))
-        if auto != self._auto_shown:
-            self._auto_shown = auto
+        shown = (bool(self.ctl.latest.get("automatic")), bool(self.ctl.latest.get("diesel")))
+        if shown != self._auto_shown:
+            self._auto_shown = shown
             self._apply_truth(self.truth.isChecked())
+        supported = d.get("mode01_pids") or PETROL_PIDS
         for row, pid in enumerate(self.pids):
+            if pid not in supported and pid != 0xA4:
+                continue
             src = d
             if pid == 0xA4:  # the TCM's PID
                 if tcm is None:
@@ -210,6 +265,15 @@ CHART_PRESETS = {
     "Converter": ["tcc_slip", "tcc_cmd"],
     "Gear (automatic)": ["tcm_gear", "box_gear"],
     "Transmission fluid": ["tft", "tft_read"],
+    # diesel (DESIGN §17.9)
+    "Boost (diesel)": ["map_kpa", "boost_set", "vgt_cmd"],
+    "Rail pressure (diesel)": ["rail_bar", "rail_set", "metering_pct"],
+    "EGR / MAF (diesel)": ["maf_gps", "maf_set", "egr_cmd", "intake_throttle"],
+    "Injection (diesel)": ["q_mg", "q_driver", "q_smoke", "post_mg"],
+    "DPF / regeneration": ["soot_est", "dpf_dp", "egt3_c", "regen"],
+    "Exhaust temps (diesel)": ["egt1_c", "egt2_c", "egt3_c"],
+    "Glow plugs / cold start": ["rpm", "glow", "ect_c"],
+    "Cylinder balance": ["balance_1", "balance_2", "balance_3", "balance_4"],
 }
 CHART_YRANGE = {"Downstream O2": (0.0, 1.0)}  # fixed scales where autoscaling would exaggerate ripple
 COLORS = ["#ff8c28", "#4aa3ff", "#5ad17a", "#e05555", "#c08cff"]
@@ -517,6 +581,23 @@ class EnvironmentPanel(QWidget):
         self.trailer.setToolTip("Towing load: more work for the engine; with the automatic, a hotter gearbox")
         self.trailer.valueChanged.connect(lambda v: ctl.set_trailer(float(v)))
         form.addRow("Trailer", self.trailer)
+        self.soot = QComboBox()
+        for label, grams in (("empty (just cleaned)", 0.5), ("normal", 6.0), ("needs a regeneration", 19.0),
+                             ("full (DPF lamp)", 26.0), ("blocked", 34.0)):
+            self.soot.addItem(label, grams)
+        self.soot.setCurrentIndex(1)
+        soot_set = QPushButton("Set")
+        soot_set.clicked.connect(lambda: ctl.set_soot(float(self.soot.currentData())))
+        soot_row = QHBoxLayout()
+        soot_row.addWidget(self.soot, 1)
+        soot_row.addWidget(soot_set)
+        self.soot_widget = QWidget()
+        self.soot_widget.setLayout(soot_row)
+        soot_row.setContentsMargins(0, 0, 0, 0)
+        self.soot_widget.setToolTip("Diesel: how much soot the particulate filter holds (instead of hours of "
+                                    "driving). The ECU notices from the differential pressure.")
+        form.addRow("DPF soot load (diesel)", self.soot_widget)
+        self._soot_row_label = form.labelForField(self.soot_widget)
         form.addRow("Time acceleration", self.scale)
         form.addRow("", self.pause)
         box = QGroupBox("Environment")
@@ -552,6 +633,11 @@ class EnvironmentPanel(QWidget):
             self.ctl.reset_odometer()
 
     def refresh(self) -> None:
+        diesel = bool(self.ctl.latest.get("diesel"))
+        if self.soot_widget.isVisible() != diesel:
+            self.soot_widget.setVisible(diesel)
+            if self._soot_row_label is not None:
+                self._soot_row_label.setVisible(diesel)
         if not self.fuel.isSliderDown():
             v = int(round(self.ctl.latest.get("fuel_pct", 60.0)))
             if v != self.fuel.value():
@@ -725,6 +811,12 @@ class DiagnosticsPanel(QWidget):
         clear.clicked.connect(ctl.clear_codes)
         batt = QPushButton("Battery disconnect…")
         batt.clicked.connect(self._battery)
+        self.regen = QPushButton("Start DPF regeneration (service)")
+        self.regen.setToolTip("As a scan tool's service function: engine running and warm, standing in neutral. "
+                              "The idle rises to 2,000 rpm while post-injection burns the soot (about 20 min; "
+                              "speed it up with Environment → Time acceleration).")
+        self.regen.clicked.connect(ctl.start_service_regen)
+        self.regen.setVisible(False)
         self.soak_h = QDoubleSpinBox()
         self.soak_h.setRange(0.1, 48.0)
         self.soak_h.setValue(8.0)
@@ -743,6 +835,7 @@ class DiagnosticsPanel(QWidget):
         actions = QHBoxLayout()
         actions.addWidget(clear)
         actions.addWidget(batt)
+        actions.addWidget(self.regen)
         actions.addStretch(1)
         actions.addWidget(self.soak_h)
         actions.addWidget(soak)
@@ -800,6 +893,7 @@ class DiagnosticsPanel(QWidget):
             self.ctl.battery_disconnect()
 
     def refresh(self) -> None:
+        self.regen.setVisible(bool(self.ctl.latest.get("diesel")))
         auto = self.ctl.gearbox == "automatic"
         if self.module.isEnabled() != auto:
             self.module.setEnabled(auto)
@@ -944,7 +1038,11 @@ class MonitorsPanel(QWidget):
 
     def refresh(self) -> None:
         mons = [m for m in self.ctl.latest_diag.get("monitors", ()) if m[3]]
-        if self.table.rowCount() != len(mons):
+        keys = tuple(m[0] for m in mons)
+        if keys != getattr(self, "_keys", None):  # another engine fitted: another monitor set
+            self._keys = keys
+            self._shown = None
+            self.table.setRowCount(0)
             self.table.setRowCount(len(mons))
             self._combos.clear()
             for row, m in enumerate(mons):
@@ -1040,6 +1138,7 @@ class FaultsPanel(QWidget):
                     self._items[d.key] = it
             gi.setExpanded(True)
         self.tree.currentItemChanged.connect(self._select)
+        self._fault_filter = None
 
         # --- editor
         self.title = QLabel("<i>Select a fault</i>")
@@ -1151,7 +1250,8 @@ class FaultsPanel(QWidget):
         self.title.setText(f"<b>{d.name}</b> <span style='color:#888'>({d.group})</span>")
         needs_auto = d.needs == "automatic" and self.ctl.gearbox != "automatic"
         self.enable.setEnabled(not needs_auto)
-        self.expected.setText(f"Expected: {d.expected}" + (
+        exp = d.expected_diesel if self.ctl.family == "diesel" and d.expected_diesel else d.expected
+        self.expected.setText(f"Expected: {exp}" + (
             "<br><b>Needs the automatic gearbox</b> (Vehicle info → Gearbox)." if needs_auto else ""))
         if sev:
             self.value.setRange(d.lo, d.hi)
@@ -1234,7 +1334,21 @@ class FaultsPanel(QWidget):
             ))
         self.refresh()
 
+    def _filter(self) -> None:
+        """Show only the faults the fitted engine has parts for (DESIGN §17.8)."""
+        family = self.ctl.family
+        if family == self._fault_filter:
+            return
+        self._fault_filter = family
+        for key, it in self._items.items():
+            d = BY_KEY[key]
+            it.setHidden(bool(d.family) and d.family != family)
+        for i in range(self.tree.topLevelItemCount()):
+            g = self.tree.topLevelItem(i)
+            g.setHidden(all(g.child(j).isHidden() for j in range(g.childCount())))
+
     def refresh(self) -> None:
+        self._filter()
         active = self.ctl.fault_settings
         on = QColor(230, 120, 30)
         for key, it in self._items.items():

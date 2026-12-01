@@ -12,7 +12,6 @@ import threading
 from pathlib import Path
 
 from ..calib.engines import DEFAULT_ENGINE, ENGINES, variant
-from ..ecu.ecm import ECM
 from ..elm.emulator import CarLink
 from ..elm.manager import ElmManager
 from ..faults.manager import FaultSetting
@@ -119,6 +118,26 @@ class SimController:
     @property
     def engine_name(self) -> str:
         return variant(self.engine).name
+
+    @property
+    def family(self) -> str:
+        """Engine family of the fitted engine: "petrol" or "diesel"."""
+        return variant(self.engine).family
+
+    # ------------------------------------------------------------------ diesel (DESIGN §17.9)
+    def start_service_regen(self) -> None:
+        """Scan-tool service function: regenerate the DPF now (engine running, warm, standing in neutral)."""
+        self.runner.submit(lambda s: s.ecu.start_service_regen() if hasattr(s.ecu, "start_service_regen") else None)
+
+    def set_soot(self, grams: float) -> None:
+        """Environment preset: how much soot the DPF holds (instead of hours of driving)."""
+
+        def apply(s: Simulator) -> None:
+            ex = s.plant.exhaust
+            if hasattr(ex, "soot_g"):
+                ex.soot_g = float(grams)
+
+        self.runner.submit(apply)
 
     def _car_bus(self) -> tuple[bool, int, int | None]:
         """The simulated car's CAN settings, as an ELM327 would find them."""
@@ -283,7 +302,7 @@ class SimController:
             perm = s.ecu.diag.dtc.permanent
             s.driver.key = "off"
             gearbox = s.ecu.gearbox
-            s.ecu = ECM(region=s.ecu.region, cal=s.ecu.cal)
+            s.ecu = type(s.ecu)(region=s.ecu.region, cal=s.ecu.cal)
             s.ecu.gearbox = gearbox
             s.ecu.diag.dtc.load_permanent_only(perm)
 
@@ -345,6 +364,9 @@ class SimController:
             old.tcm.power_down()
             if new.tcm is not None:
                 new.tcm.dtc.load(old.tcm.dtc.export())
+        if hasattr(old.plant.exhaust, "soot_g") and hasattr(new.plant.exhaust, "soot_g"):
+            new.plant.exhaust.soot_g = old.plant.exhaust.soot_g  # the same filter, still as full
+            new.plant.exhaust.ash_g = old.plant.exhaust.ash_g
         new.plant.vehicle.trailer_kg = old.plant.vehicle.trailer_kg
 
     def _replace(self, build, keep_ecm: bool = True) -> None:

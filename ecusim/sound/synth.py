@@ -108,6 +108,11 @@ class EngineSound:
         self.ir_ping = np.exp(-ts / 0.0035) * np.sin(_TWO_PI * 6700 * ts) * (1 + 0.5 * np.sin(_TWO_PI * 13100 * ts))
         self.ir_tick = _shaped_noise(r, n_short, sr, 1800, 7000) * np.exp(-ts / 0.0012)
         self.ir_tick /= np.abs(self.ir_tick).max()
+        # Diesel combustion knock: the sudden pressure rise of compression ignition rings the block (DESIGN §17.9)
+        clat = _shaped_noise(r, n_short, sr, 1200, 6000) * np.exp(-ts / 0.0018)
+        clat += 0.6 * np.exp(-ts / 0.003) * np.sin(_TWO_PI * 2300 * ts)
+        self.ir_clatter = clat / np.abs(clat).max()
+        self._whistle_ph = 0.0
         self._tail = np.zeros(n_ir)  # overlap from events that ring past the block
         self._phase = 0.0  # fraction of the current firing slot (4 slots per cycle, 2 per revolution)
         self._rate = 1.0  # crank speed in this slot relative to the mean: < 1 after a cylinder failed to fire
@@ -151,6 +156,8 @@ class EngineSound:
         inc = rpm / 30.0 / sr
         knock = float(s.get("knock_int", 0.0))
         exh_leak = float(s.get("exh_leak", 0.0))
+        diesel = bool(s.get("diesel"))
+        clatter = float(s.get("clatter", 0.0)) if diesel else 0.0
         strengths = [float(s.get(f"cyl_strength_{i + 1}", 0.0)) for i in range(4)]
         mean_strength = max(sum(strengths) / 4.0, 1e-6)
         stumble = min(0.15, 0.10 * (750.0 / max(rpm1, 300.0)) ** 1.5)
@@ -191,6 +198,10 @@ class EngineSound:
                 if exh_leak > 0.0:
                     k = min(len(self.ir_tick), m)
                     seg[:k] += a * min(1.0, exh_leak * 6.0) * 1.8 * self.ir_tick[:k]
+                if clatter > 0.0:
+                    k = min(len(self.ir_clatter), m)
+                    seg[:k] += self._gain * level * 0.35 * clatter * (0.8 + 0.4 * self.rng.random()) \
+                        * self.ir_clatter[:k]
             elif rpm[idx] > 30.0:  # rotating but not burning: compression / pumping puff
                 seg += self._gain * 0.035 * level * self.ir_puff[:m]
 
@@ -222,6 +233,15 @@ class EngineSound:
             self._cam_ph = float(cam[-1] % 1.0)
             ticks = np.exp(-(cam % 1.0) / 0.08)  # a short click each valve opening
             block += np.linspace(m0, m1, n) * (0.5 + ticks) * self._noise(n, 1500, 6500)
+
+        # ---- diesel turbo whistle: rises with shaft speed, louder with boost flow
+        tk = float(s.get("turbo_krpm", 0.0)) if diesel else 0.0
+        w0, w1 = self._smooth("whistle", 0.006 * min(1.0, (tk / 200.0) ** 2) * min(1.0, flow / 60.0), n, 0.15)
+        if w1 > 1e-6 or w0 > 1e-6:
+            f = 1500.0 + 30.0 * tk
+            phs = self._whistle_ph + np.arange(1, n + 1) * (f / sr)
+            self._whistle_ph = float(phs[-1] % 1.0)
+            block += np.linspace(w0, w1, n) * (np.sin(_TWO_PI * phs) + 0.3 * self._noise(n, f * 0.8, f * 1.2))
 
         # ---- vacuum leak hiss (flow through the hole)
         h0, h1 = self._smooth("hiss", 0.05 * math.sqrt(max(0.0, float(s.get("leak_gps", 0.0)))), n, 0.1)

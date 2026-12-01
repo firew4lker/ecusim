@@ -39,9 +39,10 @@ class Electrical:
         wb_heater: bool,
         nb_heater: bool,
         lights: bool,
+        extra_load_a: float = 0.0,  # diesel glow plugs
     ) -> None:
         s = self.spec
-        load = 0.3  # always-on keep-alive
+        load = 0.3 + extra_load_a  # always-on keep-alive
         if key_on:
             load += 12.0
             load += 3.0 if wb_heater else 0.0
@@ -77,6 +78,7 @@ class Electrical:
             batt_i = -load
             self.bus_v = self.ocv - load * r_int
 
+        self.bus_v = max(self.bus_v, 0.0)  # a collapsed battery reads nothing, not a negative voltage
         self.soc = clamp(self.soc + batt_i * dt / (3600.0 * s.battery_capacity_ah), 0.0, 1.0)
         p_alt = self.alt_a * self.bus_v
         self.alt_torque_nm = p_alt / (0.55 * omega) if omega > 20.0 else 0.0

@@ -88,6 +88,8 @@ def capture(sim: Simulator, info: VehicleInfo) -> tuple[dict, dict]:
         "ecu": sim.ecu.export_kam(),
         "tcm": sim.tcm.dtc.export() if sim.tcm is not None else None,
         "vehicle": {"odometer_m": p.vehicle.odometer_m, "trip_m": p.vehicle.trip_m, "fuel_l": p.fuel_l},
+        # diesel: what the particulate filter holds is physical, it stays in the car (DESIGN §17.3)
+        "dpf": {"soot_g": p.exhaust.soot_g, "ash_g": p.exhaust.ash_g} if hasattr(p.exhaust, "soot_g") else None,
         "thermal": {
             "ambient_c": sim.env.ambient_c,
             "baro_kpa": sim.env.baro_kpa,
@@ -163,6 +165,10 @@ class StateStore:
             sim.plant.vehicle.odometer_m = float(veh.get("odometer_m", 0.0))
             sim.plant.vehicle.trip_m = float(veh.get("trip_m", 0.0))
             sim.plant.fuel_l = float(veh.get("fuel_l", sim.plant.fuel_l))
+            dpf = kam.get("dpf")
+            if dpf and hasattr(sim.plant.exhaust, "soot_g"):
+                sim.plant.exhaust.soot_g = float(dpf.get("soot_g", sim.plant.exhaust.soot_g))
+                sim.plant.exhaust.ash_g = float(dpf.get("ash_g", sim.plant.exhaust.ash_g))
             if same_ecm:
                 sim.ecu.import_kam(kam.get("ecu", {}))
             if sim.tcm is not None and kam.get("tcm"):

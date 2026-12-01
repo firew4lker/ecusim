@@ -17,13 +17,16 @@ VREF = 5.0
 MAF_V0, MAF_SPAN, MAF_FULL = 1.0, 3.6, 150.0
 
 
-def maf_to_v(gps: float) -> float:
-    return MAF_V0 + MAF_SPAN * math.sqrt(max(gps, 0.0) / MAF_FULL)
+def maf_to_v(gps: float, full: float = MAF_FULL) -> float:
+    return MAF_V0 + MAF_SPAN * math.sqrt(max(gps, 0.0) / full)
 
 
-def v_to_maf(v: float) -> float:
+def v_to_maf(v: float, full: float = MAF_FULL) -> float:
     x = max(0.0, (v - MAF_V0) / MAF_SPAN)
-    return MAF_FULL * x * x
+    return full * x * x
+
+
+DIESEL_MAF_FULL = 260.0  # the diesel's air-mass sensor (larger housing, about 940 kg/h)
 
 
 # --- MAP (1 bar, linear) -----------------------------------------------------------------------
@@ -109,3 +112,56 @@ OPEN_VOLTS = {
     "maf": 0.0, "map": 0.0, "ect": VREF, "iat": VREF, "tps_a": 0.0, "tps_b": 0.0, "app_d": 0.0, "app_e": 0.0,
     "tank": VREF, "fuel_level": VREF, "nb": 0.45, "tft": VREF,
 }
+
+
+# --- Diesel sensors (DESIGN §17.4): ratiometric 0.5-4.5 V ----------------------------------------
+def _lin_to_v(x: float, lo: float, hi: float) -> float:
+    return 0.5 + 4.0 * (x - lo) / (hi - lo)
+
+
+def _v_to_lin(v: float, lo: float, hi: float) -> float:
+    return lo + (v - 0.5) / 4.0 * (hi - lo)
+
+
+def boost_to_v(kpa: float) -> float:  # 20-350 kPa absolute (a 3.5 bar sensor)
+    return _lin_to_v(kpa, 20.0, 350.0)
+
+
+def v_to_boost(v: float) -> float:
+    return _v_to_lin(v, 20.0, 350.0)
+
+
+def rail_to_v(bar: float) -> float:  # 0-2,000 bar
+    return _lin_to_v(bar, 0.0, 2000.0)
+
+
+def v_to_rail(v: float) -> float:
+    return _v_to_lin(v, 0.0, 2000.0)
+
+
+def dp_to_v(kpa: float) -> float:  # DPF differential pressure, 0-100 kPa
+    return _lin_to_v(kpa, 0.0, 100.0)
+
+
+def v_to_dp(v: float) -> float:
+    return _v_to_lin(v, 0.0, 100.0)
+
+
+def egt_to_v(c: float) -> float:  # exhaust temperature (PT200 with the ECU's conditioning), -40..1,000 °C
+    return _lin_to_v(c, -40.0, 1000.0)
+
+
+def v_to_egt(v: float) -> float:
+    return _v_to_lin(v, -40.0, 1000.0)
+
+
+def pos_to_v(x: float) -> float:  # actuator position sensors, 0..1
+    return _lin_to_v(x, 0.0, 1.0)
+
+
+def v_to_pos(v: float) -> float:
+    return _v_to_lin(v, 0.0, 1.0)
+
+
+OPEN_VOLTS.update({"boost": 0.0, "rail": 0.0, "dpf_dp": 0.0, "egt1": VREF, "egt2": VREF, "egt3": VREF,
+                   "fuel_temp": VREF, "charge": VREF, "egr_pos": 0.0})

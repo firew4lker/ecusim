@@ -68,8 +68,9 @@ class _Debounce:
 
 
 class TCM:
-    def __init__(self, upshift_rpm: float = 6500.0) -> None:
+    def __init__(self, upshift_rpm: float = 6500.0, shift_scale: float = 1.0) -> None:
         self.upshift_rpm = upshift_rpm  # M mode: shifts up itself here, below the engine's rev limiter
+        self.rpm_scale = shift_scale  # the shift schedule's upper end follows the engine's speed range
         self.dtc = DtcManager(capture=self._capture)
         self.cmd = TcmCommand()
         self.powered = False
@@ -271,12 +272,15 @@ class TCM:
             self.kickdown = True
             best = g
             for cand in range(g - 1, max(0, g - 4), -1):
-                if self._in_gear_rpm(tr, cand) < 5600.0:
+                if self._in_gear_rpm(tr, cand) < 5600.0 * self.rpm_scale:
                     best = cand
             return best
         if pedal < 80.0:
             self.kickdown = False
         up_rpm, down_rpm = shift_points(pedal)
+        if self.rpm_scale != 1.0:  # a slower-revving engine (the diesel) shifts earlier at high pedal
+            up_rpm = 1500.0 + (up_rpm - 1500.0) * self.rpm_scale
+            down_rpm = 900.0 + (down_rpm - 900.0) * self.rpm_scale
         if (g < 6 and not tr.brake_switch and self._in_gear_rpm(tr, g) > up_rpm
                 and self._in_gear_rpm(tr, g + 1) > down_rpm + 150.0):  # no upshift while braking
             return g + 1
@@ -290,7 +294,7 @@ class TCM:
             return g
         if self._in_gear_rpm(tr, g) > self.upshift_rpm and g < 6:
             return g + 1  # protects the engine at the rev limit
-        if want < g and self._in_gear_rpm(tr, want) > 6000.0:
+        if want < g and self._in_gear_rpm(tr, want) > 6000.0 * self.rpm_scale:
             return g  # refuse a downshift that would over-rev
         if want > g and self._in_gear_rpm(tr, want) < 900.0 and want > 2:
             return g  # nor an upshift that would lug it

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Callable
 
 from ..sensors.faults import (
@@ -42,6 +42,8 @@ class FaultDef:
     index_name: str = "Cylinder"
     index_labels: tuple[str, ...] = ("1", "2", "3", "4")
     needs: str = ""  # "automatic": only on a car with the automatic gearbox
+    family: str = ""  # "petrol" / "diesel": only on that engine family ("" = both)
+    expected_diesel: str = ""  # what a shared fault does on the diesel, where it differs
     # sensor faults
     channel: str = ""
     modes: tuple[str, ...] = ()
@@ -256,6 +258,150 @@ FAULTS: list[FaultDef] = [
     FaultDef("s_range", "Transmission", "Range (selector) switch", SENSOR, "invalid code → P0705, limp home",
              channel="range", modes=(OPEN,), needs="automatic"),
 ]
+
+# Faults only the petrol engine has the parts for (spark, throttle, port injection, EVAP, three-way catalyst)
+_PETROL_ONLY = {"vacuum_leak", "pcv_hose", "throttle_deposit", "throttle_stuck", "fuel_pressure", "fuel_pump",
+                "injector_clogged", "injector_leak", "injector_open", "purge_open", "purge_closed", "bad_fuel", "coil",
+                "plug", "chain", "vvt_stuck", "catalyst", "exhaust_leak", "evap_leak", "gas_cap", "vent", "s_map",
+                "s_tps_a", "s_tps_b", "s_nb", "nb_heater", "s_knock", "s_tank"}
+FAULTS = [replace(f, family="petrol") if f.key in _PETROL_ONLY else f for f in FAULTS]
+_ON_DIESEL = {
+    "dirty_maf": "under-reads at load: the smoke limiter allows less fuel, less power → P0101 (EGR shut)",
+    "compression": "rough idle the cylinder balance learns out; severe → P0263-P0272, cold-start misfire → P030x",
+    "random_misfire": "misfire seen at idle → P0300",
+    "s_maf": "circuit → P0102/P0103 (EGR off, boost from the model), signal → P0101 (EGR shut)",
+    "s_wb": "open → P0130, slow or stuck → P0133 (fuel-cut free-air test)",
+    "wb_heater": "→ P0030",
+    "battery": "slow crank, the glow plugs share the battery; severe: no start",
+    "thermostat_open": "slow warm-up (a diesel warms slowly anyway) → P0128",
+}
+FAULTS = [replace(f, expected_diesel=_ON_DIESEL[f.key]) if f.key in _ON_DIESEL else f for f in FAULTS]
+
+
+# ---------------------------------------------------------------- diesel (DESIGN §17.8)
+def _diesel(fn):
+    """Apply only on the diesel: fn(sim, value, index)."""
+
+    def apply(sim: "Simulator", v: float, idx: int) -> None:
+        if getattr(sim, "family", "petrol") == "diesel":
+            fn(sim, v, idx)
+
+    return apply
+
+
+def _metering_circuit(s: "Simulator", v: float, i: int) -> None:
+    s.sensors.metering_circuit_failed = bool(v)
+    s.plant.rail.metering_stuck = 1.0 if v else None  # normally-open valve: unpowered it lets everything through
+
+
+def _vgt_circuit(s: "Simulator", v: float, i: int) -> None:
+    s.sensors.vgt_circuit_failed = bool(v)
+    s.plant.air.vgt_stuck = 0.0 if v else None  # unpowered actuator: vanes spring open
+
+
+def _egr_circuit(s: "Simulator", v: float, i: int) -> None:
+    s.sensors.egr_circuit_failed = bool(v)
+    s.plant.air.egr_stuck = 0.0 if v else None  # spring-closed valve
+
+
+_EGT = {OFFSET: ("°C", -150, 150, -80, 1.0), STUCK: ("", 0, 0, 0, 1.0)}
+D = "diesel"
+FAULTS += [
+    FaultDef("boost_leak", "Air", "Boost leak (charge pipe)", SEVERITY,
+             "the MAF counts the air that escapes, so EGR seems not to flow → P0401; the VGT closes to make up the "
+             "boost, a big leak (25 mm+) beats it → P0299",
+             "mm hole", 5, 30, 20, 0, family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "boost_leak_cda_m2", _hole_cda(v)))),
+    FaultDef("vgt_open", "Turbo", "VGT vanes stuck open", TOGGLE,
+             "no boost at low speed, lazy pull-away → P0299, P2563", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "vgt_stuck", 0.05 if v else None))),
+    FaultDef("vgt_closed", "Turbo", "VGT vanes stuck closed", TOGGLE,
+             "overboost at speed, reduced power → P0234, P2563", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "vgt_stuck", 0.95 if v else None))),
+    FaultDef("vgt_sticky", "Turbo", "VGT vanes sooted (sticking)", SEVERITY,
+             "slow, hesitant boost response → P2563 (vanes lag the command), P2263", "% stiction", 20, 100, 80, 0, family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "vgt_sticky", v / 100.0))),
+    FaultDef("vgt_circuit", "Turbo", "VGT actuator circuit open", TOGGLE, "vanes spring open → P0045, P0299",
+             family=D, apply=_diesel(_vgt_circuit)),
+    FaultDef("hp_pump", "Fuel", "Weak high-pressure pump", SEVERITY,
+             "long cranking, rail pressure falls away at full load → P0087, reduced power", "% of nominal",
+             20, 90, 40, 100, family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.rail, "pump_health", v / 100.0))),
+    FaultDef("injector_leakback", "Fuel", "Injector leak-back (return flow)", SEVERITY,
+             "the pump must make up the loss: hard hot start; the overrun rail-decay test sees it → P0093, at worst P0087",
+             "% worn", 20, 100, 60, 0, per_cylinder=True, family=D,
+             apply=_diesel(lambda s, v, c: s.plant.rail.injector_leak.__setitem__(c, v / 100.0))),
+    FaultDef("injector_flow", "Fuel", "Injector delivering wrong quantity", SEVERITY,
+             "rough idle the balance learns out; at its limit → P0263/P0266/P0269/P0272", "% of commanded",
+             30, 150, 45, 100, per_cylinder=True, family=D,
+             apply=_diesel(lambda s, v, c: s.plant.injector_flow.__setitem__(c, v / 100.0))),
+    FaultDef("metering_stuck", "Fuel", "Inlet metering valve stuck open", TOGGLE,
+             "the pump delivers everything: rail pressure too high, the PCV spills → P0088", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.rail, "metering_stuck", 1.0 if v else None))),
+    FaultDef("metering_circuit", "Fuel", "Inlet metering valve circuit open", TOGGLE, "→ P0001, then P0088",
+             family=D, apply=_diesel(_metering_circuit)),
+    FaultDef("glow_plug", "Glow plugs", "Glow plug open circuit", TOGGLE,
+             "that cylinder misfires on a cold start until warm, the module reports it → P0671-P0674",
+             per_cylinder=True, family=D,
+             apply=_diesel(lambda s, v, c: s.plant.glow.failed.__setitem__(c, bool(v)))),
+    FaultDef("glow_module", "Glow plugs", "Glow-plug module failed", TOGGLE,
+             "no glow at all: long crank when cool, no start in frost → P0380", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.glow, "module_failed", bool(v)))),
+    FaultDef("egr_open", "EGR", "EGR valve stuck open", TOGGLE,
+             "low MAF, smoke and soot under load, rough idle → P0402", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "egr_stuck", 0.6 if v else None))),
+    FaultDef("egr_closed", "EGR", "EGR valve stuck closed (sooted)", TOGGLE,
+             "no EGR: MAF stays high when it should fall → P0401", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.air, "egr_stuck", 0.0 if v else None))),
+    FaultDef("egr_circuit", "EGR", "EGR actuator circuit open", TOGGLE, "→ P0403, then P0401",
+             family=D, apply=_diesel(_egr_circuit)),
+    FaultDef("doc", "Exhaust", "Oxidation catalyst degraded", SEVERITY,
+             "post-injection no longer heats it: P0420 in its test, regenerations struggle", "% activity",
+             0, 60, 10, 100, family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.exhaust, "doc_health", v / 100.0))),
+    FaultDef("dpf_ash", "Exhaust", "DPF blocked with ash", SEVERITY,
+             "high differential pressure that no regeneration clears: regenerates over and over → P2459, P2463",
+             "g ash", 10, 70, 50, 2, family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.exhaust, "ash_g", v))),
+    FaultDef("dpf_cracked", "Exhaust", "DPF cracked / removed", TOGGLE,
+             "almost no differential pressure, soot passes straight through → P2002", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.plant.exhaust, "dpf_cracked", bool(v)))),
+    FaultDef("dpf_pipe_off", "Exhaust", "DPF pressure pipe off", TOGGLE,
+             "the sensor reads no pressure however much flows → P2453; the soot model carries on alone", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.sensors, "dpf_pipe_off", bool(v)))),
+    FaultDef("dpf_pipe_blocked", "Exhaust", "DPF pressure pipe blocked", TOGGLE,
+             "the reading freezes: wrong soot estimate; with the engine stopped it is not zero → P2453", family=D,
+             apply=_diesel(lambda s, v, c: setattr(s.sensors, "dpf_pipe_blocked", bool(v)))),
+    FaultDef("s_boost", "Sensors", "Boost pressure sensor", SENSOR,
+             "circuit → P0237/P0238 (VGT to its safe position, reduced power), offset → P0236 (key on, engine off)",
+             channel="boost", modes=_CIRCUIT + (OFFSET, STUCK),
+             amounts={OFFSET: ("kPa", -50, 50, 25, 1.0), STUCK: ("", 0, 0, 0, 1.0)}, family=D),
+    FaultDef("s_rail", "Sensors", "Rail pressure sensor", SENSOR,
+             "circuit → P0192/P0193 (open-loop metering, reduced power), offset → P0191 (after a stop) or P0087/P0088",
+             channel="rail", modes=_CIRCUIT + (OFFSET,), amounts={OFFSET: ("bar", -300, 300, 150, 1.0)}, family=D),
+    FaultDef("s_dpf_dp", "Sensors", "DPF differential pressure sensor", SENSOR,
+             "circuit → P2454/P2455, offset → P2453 (engine stopped)", channel="dpf_dp",
+             modes=_CIRCUIT + (OFFSET,), amounts={OFFSET: ("kPa", -10, 10, 4, 1.0)}, family=D),
+    FaultDef("s_egt1", "Sensors", "Exhaust temperature sensor 1 (before turbo)", SENSOR, "→ P0545/P0546",
+             channel="egt1", modes=_CIRCUIT + (OFFSET, STUCK), amounts=_EGT, family=D),
+    FaultDef("s_egt2", "Sensors", "Exhaust temperature sensor 2 (before DOC)", SENSOR, "→ P2032/P2033",
+             channel="egt2", modes=_CIRCUIT + (OFFSET, STUCK), amounts=_EGT, family=D),
+    FaultDef("s_egt3", "Sensors", "Exhaust temperature sensor 3 (before DPF)", SENSOR,
+             "→ P242C/P242D; offset: the regeneration aims at the wrong temperature", channel="egt3",
+             modes=_CIRCUIT + (OFFSET, STUCK), amounts=_EGT, family=D),
+    FaultDef("s_fuel_temp", "Sensors", "Fuel temperature sensor", SENSOR, "→ P0182/P0183", channel="fuel_temp",
+             modes=_CIRCUIT + (OFFSET,), amounts=_TEMP, family=D),
+    FaultDef("s_charge", "Sensors", "Charge air temperature sensor", SENSOR, "→ P0097/P0098", channel="charge",
+             modes=_CIRCUIT + (OFFSET,), amounts=_TEMP, family=D),
+    FaultDef("s_egr_pos", "Sensors", "EGR position sensor", SENSOR, "→ P0405/P0406", channel="egr_pos",
+             modes=_CIRCUIT, family=D),
+]
+
+
+def applies(d: FaultDef, family: str, gearbox: str) -> bool:
+    """Whether a fault exists on this car (engine family and gearbox)."""
+    return (not d.family or d.family == family) and (d.needs != "automatic" or gearbox == "automatic")
+
 
 BY_KEY = {f.key: f for f in FAULTS}
 GROUPS = list(dict.fromkeys(f.group for f in FAULTS))

@@ -334,7 +334,7 @@ class ComponentsMonitor(Monitor):
                 self._thermo_done = True  # warm start: test not applicable
                 return
             self._t_model = r.ect_c
-        q = e.fuel.injected_gps * 43.0e3 * 0.27
+        q = e.fuel.injected_gps * 43.0e3 * getattr(e.cal, "ECT_MODEL_FUEL_FRACTION", 0.27)
         self._t_model += dt * (q - e.cal.ECT_MODEL_LOSS_W_K * (self._t_model - e.ambient_est_c)) / e.cal.ECT_MODEL_HEAT_J_K
         if r.ect_c >= 75.0:
             diag.dtc.report("P0128", False)
@@ -363,7 +363,11 @@ def _mk(base, key: str, name: str, bit: int) -> Monitor:
     return cls()
 
 
-def build_monitors() -> list[Monitor]:
+def build_monitors(family: str = "petrol") -> list[Monitor]:
+    if family == "diesel":
+        from ..diesel.monitors import build_diesel_monitors
+
+        return build_diesel_monitors()
     from .monitors_m5 import CatalystMonitor, EvapMonitor, O2HeaterMonitor, O2SensorMonitor, VvtMonitor
 
     return [

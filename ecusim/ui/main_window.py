@@ -266,8 +266,10 @@ class MainWindow(QMainWindow):
         self._engine = self.ctl.engine
         self.setWindowTitle(f"ECU Simulator — {self.ctl.engine_name}")
         if hasattr(self, "cluster"):
-            self.cluster.tach.red_from = self.ctl.current_sim.ecu.cal.REV_LIMIT_CUT - 200.0
+            cal = self.ctl.current_sim.ecu.cal
+            self.cluster.tach.red_from = getattr(cal, "TACH_RED_RPM", None) or cal.REV_LIMIT_CUT - 200.0
             self.cluster.tach.update()
+            self.cluster.set_diesel(self.ctl.family == "diesel")
 
     def _refresh(self) -> None:
         s = self.ctl.latest
@@ -317,8 +319,13 @@ class MainWindow(QMainWindow):
             mode = ["OFF", "KEY ON", "CRANKING", "RUNNING"][ecu_mode]
             can = self.ctl.can_cfg
             can_txt = f"CAN {can.interface}:{can.channel}" if self.ctl.can is not None and can else "CAN off"
-            fs = {0: "—", 1: "open loop (cold)", 2: "closed loop", 4: "open loop (drive)", 8: "open loop (fault)",
-                  16: "closed loop (fault)"}.get(int(s["fuel_status"]), "?")
+            if s.get("diesel"):
+                fs = f"rail {s.get('rail_bar', 0.0):.0f} bar, boost {s.get('map_kpa', 0.0):.0f} kPa"
+                if s.get("regen"):
+                    fs += ", DPF regenerating"
+            else:
+                fs = {0: "—", 1: "open loop (cold)", 2: "closed loop", 4: "open loop (drive)", 8: "open loop (fault)",
+                      16: "closed loop (fault)"}.get(int(s["fuel_status"]), "?")
             self.status.setText(
                 f"ECU: {mode}  ·  fuel: {fs}  ·  sim t={s['t']:.1f} s  ×{self.ctl.runner.time_scale:g}  ·  "
                 f"{can_txt}  ·  overruns {self.ctl.runner.overruns}  ·  ambient {sim.env.ambient_c:.0f} °C"

@@ -22,6 +22,8 @@ from dataclasses import dataclass
 
 from ..core.tables import clamp
 
+STATIC_BRAKE_FACTOR = 2.4  # stopped: the pads hold well beyond the braking force (a diesel's stall test)
+
 AUTO_RATIOS = {1: 4.148, 2: 2.370, 3: 1.556, 4: 1.155, 5: 0.859, 6: 0.686}
 AUTO_REVERSE = 3.394
 AUTO_FINAL_DRIVE = 3.75
@@ -208,7 +210,7 @@ class AutomaticGearbox:
         # standing still with the brakes holding: the vehicle is ground (the turbine stalls against it)
         held = coupled and abs(veh.v) <= 0.02 and f_brake > 0.0
         if held:
-            static = 1.6 * f_brake + veh.spec.crr * veh.mass_total * 9.81
+            static = STATIC_BRAKE_FACTOR * f_brake + veh.spec.crr * veh.mass_total * 9.81
             drive_force = abs(self.gear_torque) * abs(rt) / r if self.gear_locked else c_g * abs(rt) / r
             if abs(t_t) * abs(rt) / r > static and drive_force > static:
                 held = False

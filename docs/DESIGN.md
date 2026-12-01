@@ -1140,11 +1140,12 @@ Identity: CALID `SIM16CRTD-D0101`, engine code `D6` in the VIN, Mode 01 PID **51
 
 ### 17.4 Sensors and actuators
 New sensors (each with circuit faults like the petrol ones): **rail pressure** (0.5–4.5 V, 0–2,000 bar),
-**boost pressure + charge air temperature** (0.5–4.5 V, 20–300 kPa), **DPF differential pressure**
+**boost pressure + charge air temperature** (0.5–4.5 V, 20–350 kPa), **DPF differential pressure**
 (0.5–4.5 V, 0–100 kPa), **exhaust temperature** ×3 (before the turbo, before the DOC, before the DPF),
 **fuel temperature**, **EGR valve position**, **VGT position**. Kept: MAF, wideband O2 (before the DOC),
-coolant, oil, intake air, pedal, crank and cam, battery. Not on the diesel: knock, narrow-band O2, EVAP
-pressure, the second throttle track.
+coolant, oil, intake air, pedal, crank and cam, battery. The MAF has a larger housing than the petrol's (full
+scale 260 g/s: a boost leak's escaping air passes it too). There is no turbo speed sensor, so PID 74 is not
+supported. Not on the diesel: knock, narrow-band O2, EVAP pressure, the second throttle track.
 
 Actuators: injectors (quantity and timing per pulse), inlet metering valve, rail pressure-control valve,
 VGT, EGR valve, intake throttle, glow-plug module (with a diagnostic line, so it reports a failed plug).
@@ -1174,7 +1175,7 @@ VGT, EGR valve, intake throttle, glow-plug module (with a diagnostic line, so it
 - **Live PIDs added:** 23 rail pressure; 2C/2D commanded EGR and EGR error; 5D injection timing; 5E fuel rate;
   69 commanded/actual EGR; 6A commanded intake air flow; 6B EGR temperature; 6D fuel pressure control
   (commanded/actual rail pressure, fuel temperature); 70 boost pressure control (commanded/actual); 71 VGT
-  control (commanded/actual position); 74 turbo speed; 75 turbo inlet/outlet temperatures; 77 charge air
+  control (commanded/actual position); 75 turbo inlet/outlet temperatures; 77 charge air
   temperature; 78 exhaust temperatures (bank 1, sensors 1–3); 7A DPF (differential pressure); 7C DPF
   temperature; 8B aftertreatment status (regeneration in progress, normalised trigger); 87 manifold pressure
   wide range (boost above 255 kPa); A2 cylinder fuel rate; 65 includes the **glow-plug lamp** bit.
@@ -1204,8 +1205,10 @@ VGT, EGR valve, intake throttle, glow-plug module (with a diagnostic line, so it
 | P2002 | DPF efficiency below threshold | differential pressure too low for the flow (cracked or removed) |
 | P2463 | DPF soot accumulation | soot model over the limit, regeneration not possible |
 | P2459 | DPF regeneration frequency | regenerations too close together |
-| P2452–P2455 | DPF pressure sensor circuit / range / low / high | sensor faults and implausible at standstill |
-| P0544, P2031, P2032 | Exhaust temperature sensor circuits | sensor faults |
+| P2453 | DPF pressure sensor range / performance | not zero at standstill, or no pressure under flow (pipe off) |
+| P2454 / P2455 | DPF pressure sensor circuit low / high | sensor faults |
+| P0545/P0546, P2032/P2033, P242C/P242D | Exhaust temperature sensors 1 / 2 / 3, circuit low / high | sensor faults |
+| P0097 / P0098 | Charge air temperature sensor circuit low / high | sensor faults |
 | P0182 / P0183 | Fuel temperature sensor | sensor faults |
 | P0263, P0266, P0269, P0272 | Cylinder 1–4 contribution / balance | balance correction at its limit |
 | P0101 | MAF range / performance | MAF vs the boost-and-speed model |
@@ -1241,12 +1244,12 @@ The diesel is a second engine family next to the petrol one, sharing everything 
 - The fault catalogue gains a `family` filter like the gearbox one (`needs`).
 
 ### 17.11 Teaching scenarios
-Cold start at −10 °C with a dead glow plug (long crank, rough running, P0671); a boost leak (underboost P0299,
-smoke-limited power, MAF vs boost on the chart); a VGT stuck closed (overboost P0234) and stuck open (lag,
+Cold start at −10 °C with a dead glow plug (rough running for the first half-minute, P067x); a boost leak (the
+MAF counts the escaping air: P0401, the VGT closes further; a big leak sets P0299); a VGT stuck closed (overboost P0234) and stuck open (lag,
 P0299); a weak high-pressure pump (P0087, long cranking, cutting out at full load); watching an active
 regeneration (post-injection, temperatures climbing, soot falling, raised idle) and why short trips block it
-(P2463, DPF lamp); a cracked DPF (P2002, differential pressure near zero); a DPF pressure pipe off (P2454);
-EGR stuck open (smoke, low MAF, P0402).
+(P2463, DPF lamp); a cracked DPF (P2002, differential pressure near zero); a DPF pressure pipe off (P2453);
+EGR stuck open (smoke, low MAF, P0402). See USAGE scenarios K, L and M.
 
 ### 17.12 Later (not in M10)
 Euro 6 SCR with AdBlue (NOx sensors before / after, dosing, PIDs 83 / 85 / 8B extension, P20xx codes), a lean
@@ -1263,3 +1266,48 @@ NOx trap, a wastegate turbo option, the 2.0 diesel, UDS service functions (injec
 - OBD: python-OBD reads the diesel PIDs, PID 01 decodes as compression ignition with the diesel monitors, the
   supported-PID bitmaps change when the engine is changed.
 - Fault sweep with the diesel on both gearboxes: every diesel fault sets its codes; the petrol sweeps unchanged.
+
+### 17.14 As built (M10)
+**Code:** `calib/diesel.py` (the engine), `plant/diesel.py` (combustion, rail, air path with VGT and EGR,
+aftertreatment, glow plugs), `sensors/diesel.py`, `ecu/diesel/` (calibration, ECM, inputs, monitors). The
+simulator builds the diesel parts when the variant's family is `"diesel"`; the OBD server takes the supported
+PIDs, freeze-frame PIDs and the in-use counter PID (08 / 0B) from the ECM's snapshot. Faults carry a `family`
+(petrol-only faults are hidden and skipped on the diesel); `tools/fault_sweep.py --engine 1.6d [--automatic]`.
+
+**Solvers:** the intake manifold is integrated implicitly (backward Euler, root-found each step, like the
+petrol's); the exhaust manifold is quasi-steady (its volume fills in milliseconds); the rail's leakage term is
+implicit (stiff at 1,800 bar).
+
+**How the diesel monitors decide** (all complete on the standard drive cycle with either gearbox):
+- *NMHC catalyst:* at a steady warm cruise, 40 s of intrusive 2 mg post-injection; the ECU models the catalyst
+  outlet with and without that heat (first order: catalyst heat capacity over the exhaust's heat flow) and needs
+  at least 40 % of the expected rise. Healthy ≈ 75 %.
+- *Boost:* overboost / underboost 3 s outside ±40 / 35 kPa (underboost only with the VGT at its limit);
+  response to a step (90 % within 4 s, P2263); ready after 3 s on target under boost.
+- *Exhaust gas sensor:* in an overrun fuel cut the exhaust is fresh air: the wideband must read λ > 3 within 4 s
+  (P0133).
+- *PM filter:* differential pressure over flow (from MAF and fuel, at ≥ 0.04 m³/s) against a clean filter's
+  (P2002 below 40 %); soot estimate over 30 g (P2463); regenerations too close together (P2459).
+- *EGR:* with the valve shut the MAF must match the cylinder-filling model; the EGR position sensor decides
+  whether a low MAF is a leaking valve (P0402) or a MAF fault (P0101). With EGR flowing the MAF must fall (P0401).
+  When the drive offers no closed-valve case the monitor shuts the valve for a few seconds itself.
+- *Fuel system (continuous):* rail pressure 250 bar off its setpoint with the metering valve at its limit (P0087 /
+  P0088); once per drive an **intrusive decay test**: in an overrun fuel cut the metering valve shuts for about a
+  second and the rail's pressure decay is measured (healthy ≈ 0.2 /s, a worn injector's leak-back ≈ 1.2 /s,
+  limit 0.6 /s: P0093). A weak pump and a leaking injector look the same at idle (more metering), so the decay
+  test is what tells them apart. Cylinder balance corrections at their ±2.5 mg limit for 10 s: P0263–P0272.
+- *Misfire:* at idle only, from crankshaft speed, as OBD asks of diesels; the MIL does not flash.
+
+**Calibration notes:** boost and EGR setpoints follow the driver's demand, not the smoke-limited quantity (keyed
+on the limited quantity they hold each other back at low speed). The VGT has a small derivative term on the boost
+rate; overboost protection cuts the quantity at once. The ECU's coolant and exhaust temperature models use the
+diesel's own heat figures. The automatic's shift schedule scales with the engine's speed range (the diesel shifts
+by about 4,400 rpm at full throttle), and the static brake hold was raised to 2.4 × the braking force so the
+brakes hold the diesel's stall test (~2,100 rpm).
+
+**Measured:** 261 Nm at 2,000-2,500 rpm, 85 kW at 3,750 rpm; boost lag about 1.2 s from light load at
+2,000 rpm; 0–100 km/h about 9 s with the automatic; 100 km/h in 6th at about 2,050 rpm, 3.9 L/100 km; idle
+800 rpm with about 30 % EGR; a service regeneration takes about 21 minutes from 12 g of soot (about 4 of them
+heating the filter), at 620 °C before the filter. Fault sweep: every diesel fault sets its codes on both gearboxes. The petrol sweeps with the manual are
+identical to before M10; with the automatic they set the same codes, except which cylinders a coolant-sensor
+fault's random misfires land on (the stronger static brake hold changes the run slightly).

@@ -31,6 +31,9 @@ using the same strategies a real one uses. That makes it a safe, repeatable trai
    - [H. The mystery car (assessment)](#h-the-mystery-car-assessment)
    - [I. Listening to the engine](#i-listening-to-the-engine)
    - [J. The automatic gearbox: converter, lock-up and a slipping clutch](#j-the-automatic-gearbox-converter-lock-up-and-a-slipping-clutch)
+   - [K. Diesel: cold start and glow plugs](#k-diesel-cold-start-and-glow-plugs)
+   - [L. Diesel: turbo, boost and EGR](#l-diesel-turbo-boost-and-egr)
+   - [M. Diesel: the particulate filter and its regeneration](#m-diesel-the-particulate-filter-and-its-regeneration)
 7. [Tips for the classroom](#7-tips-for-the-classroom)
 8. [Troubleshooting](#8-troubleshooting)
 9. [Reference](#9-reference)
@@ -145,6 +148,17 @@ CVN and the engine code in the VIN change, PID 63 reports the new reference torq
 learned fuel trims and readiness start again from scratch. Drive a cycle to complete the monitors. The TCM keeps
 its codes.
 
+**The diesel.** A third choice under *Vehicle info → Engine*: a **1.6 L common-rail turbo diesel** (115 hp,
+270 Nm from 1,750 rpm) of around 2014, Euro 5: variable-geometry turbo, EGR, glow plugs, oxidation catalyst and
+particulate filter (DPF). It drives like a diesel: idle 800 rpm, a governor from 4,500 rpm, strong low-speed pull
+once the turbo spools. Before starting a cold diesel, switch the ignition on and **wait for the glow-plug lamp
+to go out** (the cluster says "PREHEATING - WAIT"); in frost the engine will not start without working glow
+plugs. The cluster also has a **DPF lamp**: the filter is full and needs a drive at speed (the cluster says
+"DPF FULL - DRIVE AT SPEED"); "DPF CLEANING" means a regeneration is running. A scan tool sees a
+compression-ignition engine: rail pressure, boost and VGT, EGR, exhaust temperatures, DPF pressure and
+regeneration status, and the diesel readiness monitors (scenarios [K](#k-diesel-cold-start-and-glow-plugs) to
+[M](#m-diesel-the-particulate-filter-and-its-regeneration)).
+
 **Automatic gearbox.** Instead of the manual, the car can have a **6-speed automatic** with a torque converter:
 *Vehicle info → Gearbox*, with the ignition **off**. The choice is remembered. The clutch pedal and the gear
 lever are then replaced by a selector:
@@ -218,6 +232,15 @@ cleared, distance with the MIL on): those reset with *Diagnostics → Clear code
 an invented VIN. *OBD standard* switches between EU (EOBD) and US (OBD-II) behaviour. In US mode, for example,
 the EVAP test also looks for very small leaks (P0456). **Engine** fits the 1.6 L or the 2.0 L with its own ECU
 calibration, and **Gearbox** fits the 6-speed manual or the 6-speed automatic (both with the ignition off).
+
+With the **diesel** fitted, the tabs show the diesel's own parts: *Live data* lists the injected quantity, rail
+pressure and both rail valves, boost and VGT, EGR and its MAF setpoint, glow plugs, the three exhaust
+temperatures, DPF pressure and soot, and the cylinder-balance corrections; *Charts* has diesel presets (*Boost*,
+*Rail pressure*, *EGR / MAF*, *Injection*, *DPF / regeneration*, *Exhaust temps*, *Glow plugs / cold start*,
+*Cylinder balance*); *Faults* lists the diesel's faults (turbo, glow plugs, EGR, rail, DPF) and hides the
+petrol-only ones; *Diagnostics* has **Start DPF regeneration (service)**, the scan-tool service function (engine
+running and warm, in neutral: the idle rises to 2,000 rpm while the soot burns); *Environment* has a **DPF soot
+load** preset, so a full filter and its regeneration can be shown without hours of driving.
 
 With the automatic, *Live data* also lists what the TCM sees (turbine and output speed, converter slip, lock-up
 command, fluid temperature, line pressure, torque-reduction request); *Charts* offers *Transmission speeds*,
@@ -736,6 +759,102 @@ speeds*, *Converter*, *Gear (automatic)*, *Transmission fluid*.
 5. Read the TCM itself (on a scan tool: the transmission module, or the second answer to a generic request); P0700
    only says that the TCM has a code.
 
+### K. Diesel: cold start and glow plugs
+
+**Goal:** see why a diesel needs glow plugs, and diagnose a dead one.
+
+**Set-up:** *Vehicle info → Engine: 1.6 L common-rail turbo diesel* (ignition off). *Environment → Ambient*
+−10 °C, *Cold soak*. Charts: *Glow plugs / cold start*, *Engine speed*.
+
+**Steps:**
+1. Ignition **on**: the glow-plug lamp lights for about 7 s. Wait for it to go out, then start: the engine
+   catches within a second and fast-idles at about 950 rpm; the glow plugs stay on (post-glow) to smooth the
+   first minutes.
+2. Faults → **Glow plug open circuit**, cylinder 3. Cold soak again and start. It starts, but runs rough for the
+   first 15-30 seconds: cylinder 3 misfires until the walls warm up. The glow-plug module reports the open plug:
+   **P0673**.
+3. Faults → **Glow-plug module failed** instead. At −10 °C the engine cranks and cranks without starting
+   (**P0380**). Set the ambient to +5 °C: it starts after a long crank; at +20 °C it starts almost normally.
+
+**Questions:**
+1. What ignites the fuel in a diesel, and why is it harder when cold?
+2. Why does a dead glow plug only matter for a minute?
+3. Why does the module know which plug has failed?
+
+**Answers (for the teacher):**
+1. The heat of compression (16:1). Cold walls and slow cranking take heat out of the air during compression, so
+   it does not get hot enough; a glow plug adds a hot spot.
+2. Once the engine runs, combustion heats the cylinder walls and the compression temperature rises above the
+   ignition point without help.
+3. It drives each plug through its own output and checks the current; an open plug draws none.
+
+### L. Diesel: turbo, boost and EGR
+
+**Goal:** read boost and EGR control like a technician, and tell a turbo fault from a boost leak.
+
+**Set-up:** diesel, warm engine. Charts: *Boost (diesel)* and *EGR / MAF (diesel)*.
+
+**Steps:**
+1. Drive in 2nd at 2,000 rpm with light gas, then floor it. Boost (*map_kpa*) follows its setpoint about a second
+   later: **turbo lag**. The VGT command (*vgt_cmd*) jumps to nearly closed to spool the turbo, then opens again.
+2. Cruise at 60 km/h. EGR is open (about 25-30 % of the charge is exhaust gas): the MAF reads only what the
+   *maf_set* asks for. Lift off: in the fuel cut EGR stays as it is; floor it: EGR closes at once.
+3. Faults → **VGT vanes stuck open**. Pull away hard: boost hardly rises below 2,500 rpm, the setpoint is far
+   above it with the VGT command at its limit → **P0299** (underboost), **P2563** (the vanes do not follow the
+   command), reduced power.
+4. Faults → **EGR valve stuck open** instead: at a cruise the MAF reads far below the setpoint even with the
+   valve commanded shut; under load the engine smokes (λ near 1.2), boost suffers → **P0402**, often **P0299**.
+5. Faults → **Boost leak**: the MAF reads *more* than the engine can take (the leaked air passes it first), so the
+   ECU thinks EGR is not flowing → **P0401**; the VGT closes further to keep the boost.
+
+**Questions:**
+1. Why does EGR make the MAF read less?
+2. Why does a boost leak set an EGR code?
+3. What would a smoke-limited engine show in live data?
+
+**Answers (for the teacher):**
+1. The cylinders take the same volume, but part of it is exhaust gas from the EGR valve; the MAF only measures the
+   fresh air.
+2. The ECU judges EGR flow by how far the fresh air falls below what the cylinders take; leaked air also passed
+   the MAF, so the fall looks too small.
+3. Injected quantity (*q_mg*) held down to the smoke-limit quantity (*q_smoke*) instead of the driver's demand;
+   lambda near 1.2-1.3.
+
+### M. Diesel: the particulate filter and its regeneration
+
+**Goal:** understand soot loading, active regeneration and the DPF codes.
+
+**Set-up:** diesel, warm engine, standing in neutral. Charts: *DPF / regeneration* and *Exhaust temps (diesel)*.
+*Environment → DPF soot load: needs a regeneration* (or *full*), **Set**.
+
+**Steps:**
+1. Hold the engine at about 2,000 rpm for a few seconds (the pressure reading needs some exhaust flow): the
+   ECU's estimate (*soot_est*) rises, read from the differential pressure. Over about 24 g (*full*) the DPF lamp
+   lights.
+2. *Diagnostics → Start DPF regeneration (service)*. The idle rises to 2,000 rpm; post-injection (*post_mg*)
+   burns in the oxidation catalyst, and the temperature before the DPF climbs to about 620 °C. Heating the filter
+   takes a few minutes, then the soot burns off: about 20 minutes in all from "needs a regeneration"
+   (*Environment → Time acceleration* ×10 helps). The scan tool shows it in PID 8B.
+3. Faults → **DPF cracked / removed**, drive a few minutes: the differential pressure stays near zero however
+   hard you drive → **P2002**.
+4. Faults → **DPF pressure pipe off**: the sensor reads nothing even under load → **P2453**; the ECU carries on
+   with its soot model alone.
+5. Faults → **DPF blocked with ash**: high pressure that no regeneration can clear → **P2463**; the car keeps
+   trying to regenerate.
+
+**Questions:**
+1. Why do short trips fill a DPF?
+2. Why does a regeneration need the oxidation catalyst?
+3. How can the ECU tell a cracked filter from a pipe that has come off?
+
+**Answers (for the teacher):**
+1. Soot only burns off above about 300 °C (slowly) and 550 °C (fast); town driving never gets the filter that hot,
+   and an active regeneration needs a few minutes of steady driving to finish.
+2. Post-injected fuel does not burn in the cylinder: it burns on the catalyst, which turns it into the heat that
+   brings the filter to 600 °C.
+3. A cracked filter still shows a little pressure that rises with the flow; with the pipe off the sensor sees no
+   difference at all.
+
 ---
 
 ## 7. Tips for the classroom
@@ -801,7 +920,28 @@ input and output speed sensors (P0715, P0720), gear ratio (P0731–P0736, one pe
 off / on (P0741 / P0742), shift solenoids A–D (P0750, P0755, P0760, P0765) and fluid over temperature (P0218).
 Confirmed TCM codes make the engine ECU store **P0700** and light the MIL.
 
-**Engine data:** 1,598 cc, 4 cylinders, 16 valves, intake cam phasing, 92 kW at 6,000 rpm, 158 Nm at
+**The diesel's generic OBD:** PID 01 reports a compression-ignition engine with the diesel monitors (NMHC
+catalyst, boost pressure, exhaust gas sensor, PM filter, EGR; plus misfire, fuel system and comprehensive
+components); fuel type (51) is diesel. Diesel PIDs: 23 rail pressure, 2C/2D EGR, 5D injection timing, 5E fuel
+rate, 69 commanded / actual EGR, 6A intake throttle, 6B EGR temperature, 6D fuel pressure control, 70 boost
+control, 71 VGT, 75 turbocharger temperatures, 77 charge air, 78 exhaust temperatures, 7A DPF pressures, 7C DPF
+temperatures, 87 wide-range manifold pressure, 8B aftertreatment (regeneration), A2 injected quantity. Mode 09
+answers the compression-ignition in-use counters (0B) instead of 08. There are no fuel trims, spark timing,
+narrow-band O2 or EVAP PIDs on a diesel.
+
+**Diesel trouble codes:** rail pressure (P0087, P0088, P0093, P0191-P0193), metering valve (P0001), boost
+(P0234, P0299, P2263, P0236-P0238), VGT (P0045, P2563), glow plugs (P0380, P0671-P0674), EGR (P0401-P0406),
+oxidation catalyst (P0420), DPF (P2002, P2453-P2455, P2459, P2463), exhaust temperature sensors (P0545/P0546,
+P2032/P2033, P242C/P242D), fuel and charge-air temperature (P0182/P0183, P0097/P0098), cylinder balance
+(P0263, P0266, P0269, P0272), plus the shared ones (MAF, coolant, intake air, pedal, crank, cam, O2 sensor, VSS,
+voltage, thermostat, misfire at idle).
+
+**Diesel engine data:** 1,598 cc, compression 16:1, 4 cylinders, 16 valves, common rail 250-1,800 bar,
+variable-geometry turbo up to about 2.4 bar absolute, 85 kW at 3,750 rpm, about 260 Nm at 2,000-2,500 rpm,
+idle 800 rpm warm, governor from 4,500 rpm. Final drive 3.65 with the manual (100 km/h in 6th at about
+2,050 rpm); with the automatic, stall speed about 2,100 rpm.
+
+**Engine data (1.6 petrol):** 1,598 cc, 4 cylinders, 16 valves, intake cam phasing, 90 kW at 6,000 rpm, 158 Nm at
 4,000–4,500 rpm, idle 750 rpm warm, rev limit 6,700 rpm. 6-speed manual gearbox, 1,250 kg; 100 km/h is about 2,700 rpm in 5th
 and 2,250 rpm in 6th. Automatic: 6 speeds (4.15 / 2.37 / 1.56 / 1.16 / 0.86 / 0.69, final drive 3.75), torque
 converter with lock-up, stall speed about 2,400 rpm.

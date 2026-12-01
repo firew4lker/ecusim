@@ -320,8 +320,9 @@ def coolant_fraction(ect: float) -> float:
 
 
 class Cluster(QWidget):
-    LAMPS = [("CHECK", AMBER), ("EPC", AMBER), ("BATT", RED), ("OIL", RED), ("TEMP", RED), ("BRAKE", RED),
-             ("FAN", BLUE), ("LIGHTS", GREEN)]
+    LAMPS = [("CHECK", AMBER), ("EPC", AMBER), ("GLOW", AMBER), ("DPF", AMBER), ("BATT", RED), ("OIL", RED),
+             ("TEMP", RED), ("BRAKE", RED), ("FAN", BLUE), ("LIGHTS", GREEN)]
+    DIESEL_LAMPS = ("GLOW", "DPF")
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -355,6 +356,12 @@ class Cluster(QWidget):
         outer.setContentsMargins(10, 8, 10, 8)
         outer.addLayout(top, 1)
         outer.addLayout(lamp_row)
+        self.set_diesel(False)
+
+    def set_diesel(self, diesel: bool) -> None:
+        """Glow-plug and DPF lamps only on the diesel's cluster."""
+        for name in self.DIESEL_LAMPS:
+            self.lamps[name].setVisible(diesel)
 
     def update_from(self, s: dict, mil: int, ecu_mode: int) -> None:
         powered = s["key"] >= 2
@@ -377,6 +384,12 @@ class Cluster(QWidget):
             self.info.message, self.info.message_color = "PRESS CLUTCH TO SHIFT", AMBER
         elif s["key"] == 3 and not s["starter"]:
             self.info.message, self.info.message_color = "PRESS CLUTCH TO START", AMBER
+        elif s.get("glow_lamp") and powered:
+            self.info.message, self.info.message_color = "PREHEATING - WAIT", AMBER
+        elif s.get("regen"):
+            self.info.message, self.info.message_color = "DPF CLEANING", AMBER
+        elif s.get("dpf_lamp") and powered:
+            self.info.message, self.info.message_color = "DPF FULL - DRIVE AT SPEED", AMBER
         else:
             self.info.message = ""
         engine_off = s["rpm"] < 400
@@ -390,6 +403,8 @@ class Cluster(QWidget):
             "BRAKE": 1 if powered and s["handbrake"] else 0,
             "FAN": 1 if powered and s["fan"] > 0 else 0,
             "LIGHTS": 1 if s["lights"] else 0,
+            "GLOW": 1 if powered and s.get("glow_lamp") else 0,
+            "DPF": 1 if powered and (s.get("dpf_lamp") or (bulb_check and s.get("diesel"))) else 0,
         }
         for k, v in lamps.items():
             self.lamps[k].set_state(v)

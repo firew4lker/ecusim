@@ -37,16 +37,31 @@ class Simulator:
         self.t = 0.0
         self.rng = random.Random(seed)
         self.env = Environment(ambient_c=ambient_c, baro_kpa=baro_kpa)
-        self.plant = Plant(self.env, self.rng, DT, spec=engine_spec(engine))
+        self.family = v.family
+        diesel = v.family == "diesel"
+        if diesel:
+            from .plant.diesel import DieselPlant
+
+            self.plant = DieselPlant(self.env, self.rng, DT, spec=engine_spec(engine))
+        else:
+            self.plant = Plant(self.env, self.rng, DT, spec=engine_spec(engine))
         veh = self.plant.vehicle
-        veh.spec = replace(veh.spec, clutch_max_nm=v.clutch_max_nm)
+        veh.spec = replace(veh.spec, clutch_max_nm=v.clutch_max_nm,
+                           final_drive=v.final_drive if v.final_drive is not None else veh.spec.final_drive)
         self.tcm: TCM | None = None
         if gearbox == "automatic":
             veh.auto = AutomaticGearbox(k_stall=v.converter_k, gear_clutch_nm=v.gear_clutch_nm)
-            self.tcm = TCM(upshift_rpm=v.tcm_upshift_rpm)
+            self.tcm = TCM(upshift_rpm=v.tcm_upshift_rpm, shift_scale=v.tcm_shift_scale)
         self.plant.soak(ambient_c)
-        self.sensors = Sensors(self.rng)
-        self.ecu = ECM(cal=ecu_calibration(engine))
+        if diesel:
+            from .ecu.diesel.ecm import DieselECM
+            from .sensors.diesel import DieselSensors
+
+            self.sensors = DieselSensors(self.rng)
+            self.ecu = DieselECM(cal=ecu_calibration(engine))
+        else:
+            self.sensors = Sensors(self.rng)
+            self.ecu = ECM(cal=ecu_calibration(engine))
         self.ecu.gearbox = gearbox
         self.driver = DriverInputs()
         self.faults = FaultManager()
@@ -120,6 +135,8 @@ class Simulator:
 
     # ------------------------------------------------------------------ observation
     def snapshot(self) -> dict[str, float]:
+        if self.family == "diesel":
+            return self._diesel_snapshot()
         p = self.plant
         e = self.ecu
         r = self.readings
@@ -203,6 +220,121 @@ class Simulator:
             "exh_leak": p.exhaust.pre_sensor_leak,
             "fuel_pump": float(e.act.fuel_pump),
             **self._transmission_snapshot(),
+        }
+
+    def _common_snapshot(self) -> dict[str, float]:
+        p, e, r = self.plant, self.ecu, self.readings
+        return {
+            "t": self.t,
+            "mode": {"off": 0, "koeo": 1, "crank": 2, "run": 3}[e.mode],
+            "rpm": p.engine.rpm,
+            "rpm_target": e.air.target_rpm,
+            "kmh": p.vehicle.kmh,
+            "gear": float(p.vehicle.gear),
+            "clutch": self.driver.clutch * 100.0,
+            "brake": self.driver.brake * 100.0,
+            "clutch_locked": float(p.vehicle.locked),
+            "clutch_torque": p.vehicle.clutch_torque,
+            "odometer_km": p.vehicle.odometer_m / 1000.0,
+            "trip_km": p.vehicle.trip_m / 1000.0,
+            "key": float({"off": 0, "acc": 1, "on": 2, "start": 3}[self.driver.key]),
+            "starter": float(p.starter_engaged),
+            "alt_a": p.elec.alt_a,
+            "shift_refused": float(p.vehicle.last_shift_refused),
+            "handbrake": float(self.driver.handbrake),
+            "lights": float(self.driver.lights),
+            "ac": float(self.driver.ac),
+            "ambient_c": self.env.ambient_c,
+            "fuel_pct": p.fuel_l / p.tank_l * 100.0,
+            "mil": float(e.diag.mil),
+            "epc": float(e.epc),
+            "limp": float(e.limp),
+            "faults_active": float(len(self.faults.active)),
+            "fuel_l": p.fuel_l,
+            "pedal": self.driver.pedal * 100.0,
+            "map_kpa": r.map_kpa,
+            "maf_gps": r.maf_gps,
+            "calc_load_pct": e.calc_load * 100.0,
+            "abs_load_pct": e.load_rel * 100.0,
+            "ect_c": r.ect_c,
+            "coolant_true_c": p.thermal.coolant_c,
+            "oil_c": p.thermal.oil_c,
+            "iat_c": r.iat_c,
+            "thermostat": p.thermal.thermostat,
+            "fan": float(e.fan),
+            "lambda_wb": r.wb_lambda,
+            "lambda_comb": sum(p.engine.lambda_comb) / 4.0,
+            "wb_ready": float(e.wb_ready),
+            "cat_c": p.exhaust.cat_c,
+            "cat_est_c": e.cat_est_c,
+            "egt_c": p.exhaust.egt_c,
+            "vbatt": r.vbatt,
+            "torque_ind": p.engine.torque_ind,
+            "torque_brake": p.engine.torque_brake,
+            **{f"cyl_strength_{i + 1}": p.engine.cyl_strength[i] for i in range(4)},
+            **{f"cyl_misfire_{i + 1}": p.engine.misfire[i] for i in range(4)},
+            "fuel_pump": float(e.act.fuel_pump),
+            **self._transmission_snapshot(),
+        }
+
+    def _diesel_snapshot(self) -> dict[str, float]:
+        """The diesel's values (DESIGN §17.9): boost, rail, EGR, glow plugs, DPF."""
+        p, e, r = self.plant, self.ecu, self.readings
+        a, ex = p.air, p.exhaust
+        return {
+            **self._common_snapshot(),
+            "diesel": 1.0,
+            "q_mg": e.q,
+            "q_driver": e.q_driver,
+            "q_smoke": min(e.q_smoke, 99.0),
+            "q_true": sum(p.injected_mg) / 4.0,
+            "soi_deg": e.soi,
+            "post_mg": e.act.inj_post_mg,
+            "rail_bar": r.rail_bar,
+            "rail_set": e.rail_set,
+            "rail_true": p.rail.bar,
+            "metering_pct": e.act.rail_metering * 100.0,
+            "pcv_pct": e.act.rail_pcv * 100.0,
+            "boost_set": e.boost_set,
+            "boost_true": a.p2 / 1000.0,
+            "p3_kpa": a.p3 / 1000.0,
+            "vgt_cmd": e.act.vgt_cmd * 100.0,
+            "vgt_pos": a.vgt * 100.0,
+            "turbo_krpm": a.turbo_rpm / 1000.0,
+            "egr_cmd": e.act.egr_cmd * 100.0,
+            "egr_pos": a.egr * 100.0,
+            "egr_rate": a.egr_flow / max(a.egr_flow + a.air_flow, 1e-6) * 100.0,
+            "maf_set": e.maf_set,
+            "maf_true_gps": a.air_flow * 1000.0,
+            "cyl_flow_gps": a.cyl_flow * 1000.0,
+            "intake_throttle": a.throttle * 100.0,
+            "charge_c": r.charge_c,
+            "glow": float(e.act.glow),
+            "glow_lamp": float(e.glow_lamp),
+            "glow_tip_c": sum(p.glow.tip_c) / 4.0,
+            "egt1_c": r.egt_c[0],
+            "egt2_c": r.egt_c[1],
+            "egt3_c": r.egt_c[2],
+            "doc_c": ex.cat_c,
+            "dpf_c": ex.dpf_c,
+            "dpf_dp": r.dpf_dp_kpa,
+            "dpf_dp_true": ex.dp_kpa,
+            "soot_g": ex.soot_g,
+            "soot_est": e.soot_est_g,
+            "ash_g": ex.ash_g,
+            "regen": float(e.regen_active),
+            "dpf_lamp": float(e.dpf_lamp),
+            **{f"balance_{i + 1}": e.balance[i] for i in range(4)},
+            "fuel_temp_c": r.fuel_temp_c,
+            "clatter": p.engine.clatter,
+            "smoke": max(0.0, 1.45 - sum(p.engine.lambda_comb) / 4.0) if e.running else 0.0,
+            "leak_gps": a.leak_flow * 1000.0,
+            "knock_int": 0.0,
+            "exh_leak": 0.0,
+            # petrol channels some views expect
+            "rpm_target": e.air.target_rpm,
+            "throttle_pct": a.throttle * 100.0,
+            "tps_a_pct": r.tps_a_pct,
         }
 
     SELECTORS = "PRNDM"

@@ -381,3 +381,34 @@ def test_battery_disconnect_keeps_the_car(app):
         assert ecu.gearbox == "automatic" and ecu.cal.DISPLACEMENT_M3 == 1.999e-3
     finally:
         ctl.shutdown()
+
+
+def test_diesel_in_the_ui(app, win):
+    ctl, vinfo = win.ctl, win.vinfo
+    vinfo.engine.setCurrentIndex(vinfo.engine.findData("1.6d"))
+    vinfo._fit_engine()
+    assert wait_for(app, lambda: ctl.engine == "1.6d", 2.0)
+    pump(app, 0.3)
+    assert "diesel" in win.windowTitle() and win.cluster.tach.red_from == 4500.0
+    assert win.cluster.lamps["GLOW"].isVisibleTo(win) and win.cluster.lamps["DPF"].isVisibleTo(win)
+    win.tabs.setCurrentWidget(win.monitors)
+    pump(app, 0.4)
+    names = {win.monitors.table.item(r, 0).text() for r in range(win.monitors.table.rowCount())
+             if win.monitors.table.item(r, 0)}
+    assert "PM filter" in names and "EVAP system" not in names  # the diesel's own monitor set
+    ctl.set_key("on")
+    pump(app, 0.4)
+    assert ctl.latest.get("glow_lamp") == 1.0 and win.cluster.info.message.startswith("PREHEATING")
+    win.tabs.setCurrentWidget(win.live)
+    pump(app, 0.4)
+    live = win.live
+    shown = {live.pids[r] for r in range(len(live.pids)) if not live.obd.isRowHidden(r)}
+    assert 0x23 in shown and 0x06 not in shown  # rail pressure yes, fuel trims no
+    win.tabs.setCurrentWidget(win.faults)
+    pump(app, 0.4)
+    assert win.faults._items["coil"].isHidden() and not win.faults._items["glow_plug"].isHidden()
+    win.tabs.setCurrentWidget(win.diag)
+    pump(app, 0.4)
+    assert win.diag.regen.isVisibleTo(win)
+    ctl.set_key("off")
+    pump(app, 0.3)

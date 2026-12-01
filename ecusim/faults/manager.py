@@ -70,10 +70,13 @@ class FaultManager:
         t = sim.t
         wanted: dict[tuple[str, int], float] = {}
         sensor_faults: dict[str, SensorFault] = {}
+        family = getattr(sim, "family", "petrol")
         for s in self.active.values():
             if s.intermittent and (t % max(s.period_s, 0.1)) / max(s.period_s, 0.1) >= s.duty:
                 continue
             d = BY_KEY[s.key]
+            if d.family and d.family != family:
+                continue  # the other engine's part: nothing to break on this car
             if d.kind == SENSOR:
                 unit_scale = d.amounts.get(s.mode, ("", 0, 0, 0, 1.0))
                 amount = unit_scale[3] if s.amount is None else s.amount

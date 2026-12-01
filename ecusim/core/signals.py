@@ -55,6 +55,18 @@ class Actuators:
     vent_closed: bool = False  # EVAP canister vent valve (normally open)
     throttle_enable: bool = True  # False = motor off, throttle springs to its limp position
     alternator_enable: bool = False
+    # Diesel (DESIGN §17.4); unused on the petrol engine
+    inj_main_mg: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])  # per cylinder, mg/stroke
+    inj_pilot_mg: float = 0.0
+    inj_post_mg: float = 0.0  # late post-injection: burns in the oxidation catalyst (regeneration)
+    inj_soi_deg: float = 0.0  # main injection start, ° BTDC
+    inj_rail_ref_bar: float = 0.0  # rail pressure the ECU timed the injectors for (its sensor reading)
+    rail_metering: float = 0.0  # inlet metering valve 0..1 (share of the pump's delivery)
+    rail_pcv: float = 0.0  # pressure-control valve 0..1 (open = spill to return)
+    vgt_cmd: float = 0.0  # 0 = vanes open, 1 = vanes closed (most boost)
+    egr_cmd: float = 0.0  # EGR valve 0..1
+    intake_throttle: float = 1.0  # 1 = fully open
+    glow: bool = False  # glow-plug module output
 
 
 @dataclass
@@ -124,3 +136,26 @@ class Readings:
     injector_ok: list[bool] = field(default_factory=lambda: [True, True, True, True])
     coil_ok: list[bool] = field(default_factory=lambda: [True, True, True, True])
     fan_ok: bool = True
+    # Diesel (DESIGN §17.4). The boost sensor is the MAP channel (map_kpa / map_v), with a 300 kPa range.
+    baro_kpa: float = 101.3  # the diesel ECU's own barometric sensor
+    rail_v: float = 0.5
+    rail_bar: float = 0.0
+    charge_c: float = 15.0  # charge air temperature (in the boost sensor)
+    charge_v: float = 2.6
+    dpf_dp_v: float = 0.5
+    dpf_dp_kpa: float = 0.0
+    egt_c: list[float] = field(default_factory=lambda: [15.0, 15.0, 15.0])  # before turbo, before DOC, before DPF
+    egt_v: list[float] = field(default_factory=lambda: [0.5, 0.5, 0.5])
+    fuel_temp_c: float = 15.0
+    fuel_temp_v: float = 2.6
+    egr_pos: float = 0.0  # 0..1
+    egr_pos_v: float = 0.5
+    vgt_pos: float = 0.0  # 0..1
+    intake_throttle_pos: float = 1.0
+    glow_ok: list[bool] = field(default_factory=lambda: [True, True, True, True])  # glow-plug module diagnosis
+    glow_module_ok: bool = True
+    metering_ok: bool = True  # inlet metering valve driver stage
+    vgt_ok: bool = True  # VGT actuator driver stage
+    egr_ok: bool = True  # EGR actuator driver stage
+    cyl_speed_dev: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])  # per-cylinder crank speed
+    # deviation at idle (rpm, + = cylinder gives more than average), for cylinder balance

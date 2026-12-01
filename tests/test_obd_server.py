@@ -3,7 +3,7 @@
 
 import pytest
 
-from ecusim.obd.pids import MODE01, active_support_pids, decode_bitmap, support_bitmap
+from ecusim.obd.pids import DIESEL_ONLY_PIDS, MODE01, active_support_pids, decode_bitmap, support_bitmap
 from ecusim.obd.server import ObdServer
 from ecusim.obd.vehicle_info import DEFAULT_VIN, VehicleInfo, vin_check_digit, vin_is_valid, with_check_digit
 from ecusim.sim import Simulator
@@ -25,6 +25,12 @@ def base_snapshot(**over):
     }
     d.update(over)
     return d
+
+
+def diesel_snapshot() -> dict:
+    """What the diesel ECM reports (its PIDs carry diesel values, DESIGN §17.6)."""
+    sim = Simulator(engine="1.6d")
+    return {**base_snapshot(), **sim.ecu.obd_values(), "powered": True}
 
 
 @pytest.fixture
@@ -61,7 +67,7 @@ def test_pid_encoding(pid, field, value, raw):
 @pytest.mark.parametrize("pid", sorted(MODE01))
 def test_pid_lengths_and_roundtrip(pid):
     p = MODE01[pid]
-    data = p.encode(base_snapshot())
+    data = p.encode(diesel_snapshot() if pid in DIESEL_ONLY_PIDS else base_snapshot())
     assert len(data) == p.length
     p.decode(data)  # must not raise
 
@@ -75,7 +81,7 @@ def test_roundtrip_values():
 
 
 def test_support_bitmaps():
-    sup = set(MODE01) - {0xA4}  # what the ECM supports (the gear PID is the TCM's)
+    sup = set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS  # what the petrol ECM supports (the gear PID is the TCM's)
     bm = support_bitmap(sup, 0x00)
     assert decode_bitmap(bm, 0x00) == {p for p in sup if p <= 0x20} | {0x20}
     assert active_support_pids(sup) == {0x00, 0x20, 0x40, 0x60, 0x80}
@@ -168,7 +174,8 @@ def test_diag_snapshot_from_running_sim():
     s = ObdServer(lambda: d)
     rpm = MODE01[0x0C].decode(s.handle(b"\x01\x0c", True)[2:4])
     assert 900 < rpm < 1500
-    for pid in sorted(set(MODE01) - {0xA4}):
+    for pid in sorted(set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS):
         resp = s.handle(bytes([0x01, pid]), False)
         assert resp[:2] == bytes([0x41, pid]) and len(resp) == 2 + MODE01[pid].length
+    assert s.handle(b"\x01\x23", False) == b"\x7f\x01\x12"  # rail pressure: the diesel's
     assert s.handle(b"\x01\xa4", False) == b"\x7f\x01\x12"  # the gear is the TCM's, not the ECM's

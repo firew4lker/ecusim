@@ -29,6 +29,9 @@ class EngineVariant:
     converter_k: float = 200.0  # automatic: torque converter capacity factor at stall, rpm/sqrt(Nm)
     gear_clutch_nm: float = 450.0  # automatic: gear clutch capacity, turbine side
     tcm_upshift_rpm: float = 6500.0  # automatic, M mode: upshift below the rev limiter
+    tcm_shift_scale: float = 1.0  # automatic, D: the shift schedule's upper end (1 = the petrol's, up to 6,000 rpm)
+    family: str = "petrol"  # "diesel": its own plant, sensors and ECM strategy (DESIGN §17)
+    final_drive: float | None = None  # None: the car's standard final drive
 
 
 _K20 = 1.999 / 1.598  # displacement ratio, for values that scale with the engine's size
@@ -78,6 +81,20 @@ ENGINE_VARIANTS: dict[str, EngineVariant] = {
         gear_clutch_nm=560.0,
         tcm_upshift_rpm=6300.0,
     ),
+    "1.6d": EngineVariant(
+        key="1.6d",
+        name="1.6 CR turbo diesel",
+        label="1.6 L common-rail turbo diesel (115 hp)",
+        calid="SIM16CRTD-D0101",
+        vin_code="D6",
+        family="diesel",
+        clutch_max_nm=330.0,
+        converter_k=130.0,
+        gear_clutch_nm=620.0,
+        tcm_upshift_rpm=4200.0,
+        tcm_shift_scale=0.65,  # full-throttle upshifts by about 4,400 rpm
+        final_drive=3.65,
+    ),
 }
 ENGINES = tuple(ENGINE_VARIANTS)
 
@@ -91,11 +108,21 @@ def variant(engine: str) -> EngineVariant:
 
 def engine_spec(engine: str) -> EngineSpec:
     """The physical engine for a variant."""
-    return replace(EngineSpec(), **variant(engine).spec)
+    v = variant(engine)
+    if v.family == "diesel":
+        from .diesel import DieselSpec
+
+        return replace(DieselSpec(), **v.spec)
+    return replace(EngineSpec(), **v.spec)
 
 
 def ecu_calibration(engine: str):
     """The ECU calibration mapped for a variant (a fresh object: the ECU may hold it for its lifetime)."""
+    v = variant(engine)
+    if v.family == "diesel":
+        from ..ecu.diesel.cal import calibration as diesel_calibration
+
+        return diesel_calibration(v.cal)
     from ..ecu.cal import calibration
 
-    return calibration(variant(engine).cal)
+    return calibration(v.cal)

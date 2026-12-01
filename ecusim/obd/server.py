@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..ecu.diag.codes import encode_dtc
-from .pids import MODE01, SUPPORT_PIDS, active_support_pids, support_bitmap
+from .pids import DIESEL_ONLY_PIDS, MODE01, SUPPORT_PIDS, active_support_pids, support_bitmap
 from .vehicle_info import VehicleInfo
 
 NRC_SERVICE_NOT_SUPPORTED = 0x11
@@ -44,17 +44,23 @@ class ObdServer:
         self.info = info or VehicleInfo()
         self.cfg = config or ServerConfig()
         self.on_clear = on_clear
-        self.mode01_pids = set(MODE01) - {0xA4}  # the gear is the TCM's (DESIGN §15.7)
+        self.mode01_pids = set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS  # the gear is the TCM's (DESIGN §15.7)
         self.freeze_pids = FREEZE_PIDS
         self.mode09 = {
             0x02: lambda d: (1, self.info.vin_bytes),
             0x04: lambda d: (1, self.info.calid_bytes),
             0x06: lambda d: (1, self.info.cvn_bytes),
             0x08: lambda d: (len(d["iumpr"]), b"".join(v.to_bytes(2, "big") for v in d["iumpr"])),
+            0x0B: lambda d: (len(d["iumpr"]), b"".join(v.to_bytes(2, "big") for v in d["iumpr"])),
             0x0A: lambda d: (1, self.info.ecu_name_bytes),
         }
 
     # ------------------------------------------------------------------ helpers
+    def supported_pids(self, d: dict) -> set[int]:
+        """Mode 01 PIDs: the ECM's own list for its engine (the diesel's differs), else the petrol set."""
+        own = d.get("mode01_pids")
+        return self.mode01_pids if own is None else set(own)
+
     @staticmethod
     def _nrc(sid: int, code: int, functional: bool) -> bytes | None:
         return None if functional else bytes([0x7F, sid, code])
@@ -85,12 +91,13 @@ class ObdServer:
         if not 1 <= len(pids) <= 6:
             return self._nrc(0x01, NRC_INCORRECT_LENGTH, functional)
         d = dict(d, obd_standard=self.info.obd_standard)
-        support = active_support_pids(self.mode01_pids)
+        supported = self.supported_pids(d)
+        support = active_support_pids(supported)
         out = bytearray([0x41])
         for pid in pids:
             if pid in support:
-                out += bytes([pid]) + support_bitmap(self.mode01_pids, pid)
-            elif pid in MODE01 and pid in self.mode01_pids:
+                out += bytes([pid]) + support_bitmap(supported, pid)
+            elif pid in MODE01 and pid in supported:
                 out += bytes([pid]) + MODE01[pid].encode(d)
         if len(out) == 1:
             return self._nrc(0x01, NRC_SUBFUNCTION_NOT_SUPPORTED, functional)
@@ -103,16 +110,17 @@ class ObdServer:
         if not body or len(body) % 2 or len(body) > 6:
             return self._nrc(0x02, NRC_INCORRECT_LENGTH, functional)
         ff = d.get("freeze_frame")
+        freeze = set(d.get("freeze_pids") or self.freeze_pids)
         out = bytearray([0x42])
         for pid, frame in zip(body[0::2], body[1::2]):
             if frame != 0:
                 continue
             if pid in SUPPORT_PIDS:
-                if pid == 0x00 or any(p > pid for p in self.freeze_pids):
-                    out += bytes([pid, 0]) + support_bitmap(self.freeze_pids, pid)
+                if pid == 0x00 or any(p > pid for p in freeze):
+                    out += bytes([pid, 0]) + support_bitmap(freeze, pid)
             elif pid == 0x02:
                 out += bytes([0x02, 0]) + (encode_dtc(ff[0]) if ff else b"\x00\x00")
-            elif ff and pid in self.freeze_pids and pid in MODE01:
+            elif ff and pid in freeze and pid in MODE01:
                 vals = dict(ff[1], obd_standard=self.info.obd_standard)
                 out += bytes([pid, 0]) + MODE01[pid].encode(vals)
         if len(out) == 1:
@@ -140,7 +148,8 @@ class ObdServer:
         types = req[1:]
         if not 1 <= len(types) <= 6:
             return self._nrc(0x09, NRC_INCORRECT_LENGTH, functional)
-        supported = set(self.mode09)
+        # in-use performance: spark ignition answers 08, compression ignition 0B
+        supported = set(self.mode09) - ({0x08} if d.get("iumpr_pid") == 0x0B else {0x0B})
         if all(t in MODE09_SUPPORT for t in types):
             out = bytearray([0x49])
             for t in types:
@@ -151,7 +160,7 @@ class ObdServer:
             # Only one non-support info type per request
             return self._nrc(0x09, NRC_SUBFUNCTION_NOT_SUPPORTED, functional)
         t = types[0]
-        if t not in self.mode09:
+        if t not in supported:
             return self._nrc(0x09, NRC_SUBFUNCTION_NOT_SUPPORTED, functional)
         count, data = self.mode09[t](d)
         return bytes([0x49, t, count]) + data

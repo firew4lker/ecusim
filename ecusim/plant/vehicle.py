@@ -8,11 +8,10 @@ import math
 from dataclasses import dataclass
 
 from ..core.tables import clamp
-from .automatic import AutomaticGearbox
+from .automatic import STATIC_BRAKE_FACTOR, AutomaticGearbox
 from .engine import EngineCore
 
 G = 9.81
-STATIC_BRAKE_FACTOR = 1.6
 # 6th is an overdrive economy gear (~2250 rpm at 100 km/h); top speed is still reached in 5th
 GEAR_RATIOS = {-1: -3.50, 0: 0.0, 1: 3.55, 2: 1.90, 3: 1.28, 4: 0.95, 5: 0.76, 6: 0.64}
 GEAR_NAMES = {-1: "R", 0: "N", 1: "1", 2: "2", 3: "3", 4: "4", 5: "5", 6: "6"}

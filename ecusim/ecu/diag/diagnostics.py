@@ -18,13 +18,15 @@ MIL_OFF, MIL_ON, MIL_FLASH = 0, 1, 2
 
 
 class Diagnostics:
-    def __init__(self, ecm: "ECM"):
+    def __init__(self, ecm: "ECM", family: str = "petrol"):
         self.ecm = ecm
+        self.family = family
+        self.compression_ignition = family == "diesel"  # PID 01/41 byte B bit 3, diesel monitor layout
         self.readings = Readings()
         self.dtc = DtcManager(capture=ecm.obd_values)
         self.mode06 = Mode06Store()
-        self.iumpr = Iumpr()
-        self.monitors: list[Monitor] = build_monitors()
+        self.iumpr = Iumpr(family)
+        self.monitors: list[Monitor] = build_monitors(family)
         self._by_key = {m.key: m for m in self.monitors}
         for m in self.monitors:
             if hasattr(m, "declare"):
@@ -106,7 +108,8 @@ class Diagnostics:
 
     def readiness_pid01(self) -> tuple[int, int, int, int]:
         a = (0x80 if self.dtc.mil_on else 0) | min(len(self.dtc.confirmed), 0x7F)
-        b = c = d = 0
+        b = 0x08 if self.compression_ignition else 0
+        c = d = 0
         for m in self.monitors:
             if not m.supported:
                 continue
@@ -121,7 +124,8 @@ class Diagnostics:
         return a, b, c, d
 
     def readiness_pid41(self) -> tuple[int, int, int, int]:
-        b = c = d = 0
+        b = 0x08 if self.compression_ignition else 0
+        c = d = 0
         for m in self.monitors:
             if not m.supported:
                 continue
