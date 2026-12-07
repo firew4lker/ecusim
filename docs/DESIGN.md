@@ -877,6 +877,7 @@ ecu/
 | M8 | Automatic gearbox with torque converter and TCM as a second diagnostic module (§15) | Stall test, shifts, lock-up and creep tests pass; scan tools and the ELM327 emulation see both modules; every transmission fault sets its codes |
 | M9 | Selectable engine: 1.6 L or 2.0 L, each with its own ECU calibration (§16) | The 1.6 results are unchanged; the 2.0 passes the start, idle, full-load and stall tests; every fault sets its codes on both engines with both gearboxes |
 | M10 | 1.6 L common-rail turbo diesel (Euro 5: oxidation catalyst + DPF, VGT, EGR, glow plugs) with diesel OBD (§17) | Cold and warm starts with glow plugs, boost and rail pressure follow their setpoints, a DPF regeneration runs end to end; diesel PIDs and the compression-ignition readiness set read correctly in python-OBD; every diesel fault sets its codes with both gearboxes; the petrol results are unchanged |
+| M11 | Power-split hybrid and plug-in hybrid (eCVT, two motor-generators, high-voltage battery, charging) with a hybrid control module and a battery module on the bus (§18) | Engine start/stop, EV driving, regenerative braking and charging behave as designed; hybrid PIDs and codes read correctly in python-OBD from all three modules; every hybrid fault sets its codes; the petrol and diesel results are unchanged |
 
 ---
 
@@ -1311,3 +1312,158 @@ brakes hold the diesel's stall test (~2,100 rpm).
 heating the filter), at 620 °C before the filter. Fault sweep: every diesel fault sets its codes on both gearboxes. The petrol sweeps with the manual are
 identical to before M10; with the automatic they set the same codes, except which cylinders a coolant-sensor
 fault's random misfires land on (the stronger static brake hold changes the run slightly).
+
+---
+
+## 18. Power-split hybrid and plug-in hybrid (M11)
+
+**Goal:** a **full hybrid** and a **plug-in hybrid** with a **power-split eCVT**, the design most hybrids on the
+road use (a planetary gear and two motor-generators; Toyota's hybrids work this way). It teaches what a technician
+meets on hybrids: the READY state, an engine that starts and stops on its own, electric driving, regenerative
+braking, the high-voltage battery and its safety systems, plug-in charging, and the diagnostic modules involved.
+The simulator models the principle generically, not any manufacturer's product.
+
+### 18.1 Choosing it
+*Vehicle info → Engine:* **2.0 L hybrid (power split)** or **2.0 L plug-in hybrid** (`--engine 2.0h` /
+`--engine 2.0p`), fitted like the other engines (ignition off, a reflash). The powertrain comes with its own
+transmission: the gearbox choice is replaced by the eCVT while a hybrid is fitted. The plug-in is the hybrid plus a
+larger battery, a charger and the charge-depleting mode: one implementation, two variants. Built on its own branch
+(`m11-hybrid`), the regular hybrid first, then the plug-in.
+
+### 18.2 The powertrain
+| | Hybrid | Plug-in hybrid |
+|---|---|---|
+| Engine | 2.0 L petrol, efficiency (Atkinson-cycle) tune: late intake closing, high compression, cooled EGR; ≈ 100 kW, ≈ 180 Nm, no starter motor | same |
+| Power split | planetary gear: engine on the carrier, MG1 on the sun, output (and MG2) on the ring | same, plus a one-way clutch that holds the engine still so MG1 can also drive |
+| MG1 (generator / starter) | ≈ 40 kW | ≈ 50 kW |
+| MG2 (traction motor) | ≈ 70 kW, through a reduction gear | ≈ 120 kW |
+| System power | ≈ 145 kW | ≈ 165 kW |
+| HV battery | ≈ 1.3 kWh, ≈ 200 V nominal | ≈ 14 kWh, ≈ 350 V nominal |
+| HV bus | boost converter to ≈ 650 V for the inverters | same |
+| Electric range | a few km at low speed | ≈ 60–70 km, up to ≈ 135 km/h |
+| Charging | — | AC on-board charger, 3.3 or 6.6 kW (230 V) |
+
+Shared by both: the 12 V system is fed by a **DC-DC converter** from the HV battery (no alternator); the HV system
+has contactors (main positive, main negative, pre-charge), insulation monitoring and a **high-voltage interlock
+loop (HVIL)** through its connectors and covers. Selector **P R N D B** (B: more engine braking on long descents);
+an **EV mode** button.
+
+### 18.3 Plant
+- **Planetary gear (eCVT):** speeds tied by the planetary equation (engine speed = weighted mean of MG1 and ring
+  speed); the engine's torque splits about 28 % to the sun (MG1, which turns it into electricity) and 72 % to the
+  ring (the wheels). MG1's torque sets the engine speed; MG2 adds or recovers torque at the wheels. No clutch, no
+  gear steps: the ratio is whatever MG1 makes it.
+- **Motor-generators and inverters:** torque limits by speed (constant torque, then constant power), losses
+  (copper, iron, inverter switching) as heat into the inverter coolant loop; resolver (position sensor) per motor.
+- **HV battery:** a cell model (open-circuit voltage by state of charge, internal resistance by temperature and
+  age, capacity), grouped in modules with their own voltage taps, temperatures from three or four sensors, a
+  cooling fan (hybrid) or liquid loop (plug-in). Charge and discharge power limits that fall when cold, hot, full or
+  empty. Ageing: capacity loss and resistance growth (a severity for faults).
+- **Engine:** the existing petrol model in the 2.0's Atkinson tune (lower pumping loss, lower peak torque); started
+  by MG1 spinning it to ≈ 1,000 rpm before fuelling; its exhaust, catalyst, EVAP and sensors as on the petrol car.
+- **Brakes:** regenerative braking from MG2 blended with the friction brakes; regeneration limited by the
+  battery's charge limit and by speed.
+- **Charger (plug-in):** AC input, on-board charger efficiency, charge port with lock and a pilot signal (J1772 /
+  IEC 61851 states: not connected, connected, charging); charging power limited by the battery's temperature and
+  state of charge (taper near full).
+- **12 V:** DC-DC converter instead of the alternator; the 12 V battery only has to wake the system up.
+
+### 18.4 Control (three control modules)
+- **Hybrid control module (HCM)**, the master: reads the pedal and speed, computes the wheel torque the driver
+  wants and the power to deliver, and decides the operating mode: EV (engine off), engine on (power split),
+  regeneration, charge-sustaining or charge-depleting (plug-in). The engine starts when power demand is high, the
+  battery is low, the speed exceeds the EV limit, the catalyst or the cabin needs heat, or the ECM asks for it; it
+  stops when none of these hold. With the engine on, it runs on its efficiency line (speed and torque for the
+  requested power), MG1 holds that speed, MG2 makes up the wheel torque. Requests to the ECM: start/stop, engine
+  torque, catalyst warm-up.
+- **Engine ECM:** the petrol strategy with torque requests from the HCM instead of the pedal; the engine is
+  started by MG1 (no starter, no cranking enrichment of a slow crank); a dedicated warm-up mode (fixed speed,
+  retarded spark) on the first start; fuel cut and stop on request. **Inspection mode** (a hidden sequence on real
+  cars, here a Diagnostics button): the engine keeps running, for emission tests and for completing readiness.
+  Plug-in: **engine maintenance runs** when the engine has not run for weeks or the fuel is old.
+- **Battery module (BMS):** state of charge and health, cell and module voltages and temperatures, current,
+  power limits to the HCM, cooling, contactor sequence (pre-charge before closing), insulation monitoring, charging
+  control (plug-in).
+- **READY:** power button with the brake pressed: the BMS closes the contactors after pre-charge, the cluster
+  shows READY; the car can move silently with the engine off. Without READY (isolation fault, HVIL open, 12 V too
+  weak) nothing moves.
+
+### 18.5 Generic OBD on the hybrid
+- The **ECM** answers the petrol's generic OBD; readiness monitors only run while the engine runs, so they need
+  longer drives (or inspection mode); in-use counters count engine running time. PID 51 fuel type reports a hybrid.
+- The **HCM** and the **BMS** are further modules on the bus, with their own codes, freeze frames and Mode 09
+  identity, addressed like the TCM (11-bit 7E2/7EA and 7E3/7EB, 29-bit with their own addresses). They answer the
+  hybrid PIDs: **5B hybrid battery pack remaining life**, **9A hybrid/EV system data** (battery voltage, current,
+  charging state), and the plug-in's **charging and energy data**. The EU fuel and energy consumption records
+  (OBFCM: total fuel, total distance, distance driven with the engine off, grid energy charged) and the
+  plug-in-specific Mode 09 data are included.
+- **Exact numbers to be checked against SAE J1979-DA and J2012 before implementing:** which hybrid PIDs and Mode 09
+  info types apply, their byte layouts, the fuel-type values, and the code numbers in 18.6. Nothing in this
+  section is final until checked.
+- Confirmed HCM or BMS codes light the MIL through the ECM, as the TCM's do (P0700's hybrid equivalent, to be
+  chosen in the check above).
+
+### 18.6 Codes (candidates, to be checked)
+| Area | Typical codes |
+|---|---|
+| HV battery | pack deterioration / replace pack (P0A7F, P0A80), module voltage and imbalance, temperature sensors (P0A9C–P0AA0 range), cooling fan or pump (P0A81, P0A82 range), current sensor |
+| HV safety | insulation (isolation) fault (P0AA6), HVIL open (P0A0A, P0A0D range), contactor / pre-charge faults |
+| Motors and inverters | MG1 / MG2 position sensors (resolvers), motor temperature, inverter performance and over-temperature, boost converter |
+| Engine in a hybrid | engine failed to start (P0A0F), plus all the petrol codes |
+| 12 V | DC-DC converter performance |
+| Charging (plug-in) | charger input / output, charge port lock, pilot signal |
+
+### 18.7 Faults to inject
+A weak or ageing battery module (more resistance, less capacity: the state of charge swings, P0A80), a battery
+temperature sensor, a blocked battery cooling fan (hot battery, reduced power), an insulation fault (READY refused
+or contactors opened: P0AA6), an open HVIL connector, an MG2 resolver fault, inverter coolant pump failure
+(over-temperature, reduced power), a DC-DC converter failure (the 12 V battery runs down), an engine that cannot
+start (no fuel or spark: P0A0F after MG1 spins it), and, for the plug-in, a charger fault, a stuck charge-port lock
+and a faulty pilot signal. All the petrol engine's faults stay available on the hybrid's engine.
+
+### 18.8 User interface
+- **Cluster:** READY lamp, EV indicator, a hybrid power meter (charge / eco / power) beside the tachometer, the
+  battery's state of charge, a plug symbol while charging; messages ("PRESS BRAKE AND POWER", "EV MODE
+  UNAVAILABLE", "CHECK HYBRID SYSTEM").
+- **Driver panel:** power button (key on / READY), selector P R N D B, EV mode button.
+- **Environment (plug-in):** plug in / unplug, charger power (3.3 / 6.6 kW), "charge to" target.
+- **Diagnostics:** module selector ECM / HCM / BMS (like ECM / TCM), inspection mode.
+- **Live data / charts:** engine, MG1 and MG2 speed and torque, battery voltage, current, SOC, temperatures, power
+  limits, operating mode, regeneration and friction braking, charger state; presets *Power split*, *Battery*,
+  *Regeneration*, *Charging*.
+- **Sound:** the engine only when it runs; the motors' whine; the pedestrian warning sound below about 20 km/h.
+
+### 18.9 Code structure
+- `plant/hybrid/` (planetary eCVT driveline, motor-generators and inverters, HV battery, charger, DC-DC); the
+  vehicle model gains the eCVT driveline beside the manual and the automatic.
+- `hcm/` and `bms/` like `tcm/`: control logic, their own DTC managers, generic OBD views; the CAN server gets two
+  more modules (the M8 multi-module design already allows it).
+- The petrol ECM gains a hybrid mode (torque requests and start/stop from the HCM, MG1 starting, inspection mode),
+  switched off on the conventional cars so their behaviour does not change.
+- Variants `2.0h` and `2.0p` in `calib/engines.py` with the family `"hybrid"`; faults gain the family filter's
+  hybrid entries; the fault sweep and the drive-cycle helpers learn the eCVT selector.
+
+### 18.10 Teaching scenarios
+READY with the engine off and silent pull-away; when and why the engine starts and stops (power demand, speed,
+battery, heat); watching energy flow in regeneration; why the readiness monitors stay incomplete after a week of
+short trips and how inspection mode completes them; a weak battery module (state of charge swinging, power
+limited, P0A80); an insulation fault (READY refused, P0AA6) and why the HV system shuts down; P0A0F: the engine
+turns but does not start; plug-in: charging, electric range in cold weather, and the engine maintenance run.
+
+### 18.11 Phases (on the branch)
+1. Hybrid plant and control: eCVT, motors, battery, HCM, ECM start/stop, READY; drives, regenerates, starts and
+   stops sensibly.
+2. Modules and OBD: HCM and BMS on the bus, hybrid PIDs, codes and monitors (numbers checked first).
+3. Plug-in variant: large battery, charging, charge-depleting mode, maintenance runs, the plug-in OBD data.
+4. Faults, fault sweep, UI, sound, docs; full tests and sweeps; merge to main through a pull request.
+
+### 18.12 Verification
+- Driving: silent EV pull-away and cruise; engine start at the expected power, speed and state of charge; engine
+  speed follows the efficiency line; state of charge stays in its window in charge-sustaining driving;
+  regeneration recovers energy and the friction brakes take over below a few km/h or with a full battery.
+- Plug-in: electric range ≈ 60–70 km on a mixed cycle, charge-depleting then charge-sustaining; charging time
+  consistent with charger power and taper.
+- Starting: MG1 starts the engine within about 0.5 s without a starter; P0A0F when it cannot start.
+- OBD: the three modules answer functional requests; hybrid PIDs decode in python-OBD; codes come from the right
+  module and light the MIL through the ECM.
+- Fault sweep on both variants: every hybrid fault sets its codes; the petrol and diesel sweeps unchanged.
