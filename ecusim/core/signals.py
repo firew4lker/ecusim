@@ -159,3 +159,49 @@ class Readings:
     egr_ok: bool = True  # EGR actuator driver stage
     cyl_speed_dev: list[float] = field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])  # per-cylinder crank speed
     # deviation at idle (rpm, + = cylinder gives more than average), for cylinder balance
+
+
+@dataclass
+class HybridReadings:
+    """What the hybrid control module (HCM) and battery module (BMS) see through their own sensors (DESIGN §18)."""
+
+    mg1_rpm: float = 0.0  # resolvers
+    mg2_rpm: float = 0.0
+    mg1_ok: bool = True
+    mg2_ok: bool = True
+    mg1_temp_c: float = 15.0
+    mg2_temp_c: float = 15.0
+    inverter_temp_c: float = 15.0
+    batt_v: float = 0.0  # pack voltage (after the contactors: 0 while they are open)
+    batt_v_cells: float = 220.0  # pack voltage measured on the cell side
+    batt_a: float = 0.0  # + = discharging
+    batt_temp_c: list[float] = field(default_factory=lambda: [15.0, 15.0, 15.0])
+    batt_temp_v: list[float] = field(default_factory=lambda: [2.6, 2.6, 2.6])
+    module_v: list[float] = field(default_factory=lambda: [55.0, 55.0, 55.0, 55.0])
+    insulation_kohm: float = 5000.0
+    hvil_ok: bool = True
+    precharged: bool = False  # bus voltage has reached the pack voltage
+    dcdc_ok: bool = True
+    inv_pump_ok: bool = True  # inverter coolant pump speed feedback
+    aux_v: float = 12.6  # 12 V system
+    fan_ok: bool = True
+    # plug-in
+    plug_state: str = "none"  # none, connected, charging (pilot signal)
+    charger_ok: bool = True
+    port_locked: bool = False
+
+
+@dataclass
+class HybridCommand:
+    """What the HCM and BMS command: motor torques, how much of the braking is friction, contactors."""
+
+    mg1_nm: float = 0.0
+    mg2_nm: float = 0.0
+    friction_share: float = 1.0  # of the driver's brake demand, the rest is regeneration
+    contactors: bool = False
+    precharge: bool = False
+    batt_fan: float = 0.0  # 0..1
+    dcdc: bool = False
+    park: bool = True
+    charge_w: float = 0.0  # plug-in: AC power the charger draws
+    port_lock: bool = False

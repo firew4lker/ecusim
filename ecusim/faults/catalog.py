@@ -398,9 +398,76 @@ FAULTS += [
 ]
 
 
-def applies(d: FaultDef, family: str, gearbox: str) -> bool:
-    """Whether a fault exists on this car (engine family and gearbox)."""
-    return (not d.family or d.family == family) and (d.needs != "automatic" or gearbox == "automatic")
+# ---------------------------------------------------------------- hybrid (DESIGN §18.7)
+NOT_ON_HYBRID = {"alternator", "regulator"}  # a hybrid has no alternator: the DC-DC converter fault replaces them
+def _hybrid(fn):
+    """Apply only on a hybrid: fn(sim, value, index)."""
+
+    def apply(sim: "Simulator", v: float, idx: int) -> None:
+        if getattr(sim, "family", "petrol") == "hybrid":
+            fn(sim, v, idx)
+
+    return apply
+
+
+def _module_drift(s: "Simulator", v: float, i: int) -> None:
+    s.plant.battery.module_soc_offset[i] = -v / 100.0
+
+
+H = "hybrid"
+FAULTS += [
+    FaultDef("hv_isolation", "Hybrid", "HV insulation fault", SEVERITY,
+             "insulation to the body too low: READY refused, the contactors stay open → P0AA6", "kΩ", 5, 300, 40,
+             5000, family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.battery, "insulation_kohm", v))),
+    FaultDef("hvil", "Hybrid", "HV interlock (HVIL) open", TOGGLE,
+             "a connector or cover of the HV system is open: READY refused → P0A0A", family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.battery, "hvil_open", bool(v)))),
+    FaultDef("batt_module", "Hybrid", "Battery module drifting", SEVERITY,
+             "one module's charge differs from the others: voltage spread between modules → P0A80", "% charge",
+             3, 30, 12, 0, per_cylinder=True, index_name="Module", family=H, apply=_hybrid(_module_drift)),
+    FaultDef("batt_aged", "Hybrid", "Battery pack worn", SEVERITY,
+             "more internal resistance, less capacity: power limited, state of health falls → P0A7F", "% worn",
+             20, 100, 80, 0, family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.battery, "age", v / 100.0))),
+    FaultDef("batt_fan", "Hybrid", "Battery cooling fan failed", TOGGLE,
+             "found by the fan's self-test at READY → P0A81; under hard use the pack runs hot (P0A7E)", family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.battery, "fan_failed", bool(v)))),
+    FaultDef("mg2_resolver", "Hybrid", "Traction motor (MG2) position sensor", TOGGLE,
+             "the inverter cannot drive MG2: the car will not move → P0A3F", family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.mg2, "resolver_failed", bool(v)))),
+    FaultDef("mg1_resolver", "Hybrid", "Generator (MG1) position sensor", TOGGLE,
+             "MG1 cannot start or hold the engine: electric-only limp home → P0A4B", family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant.mg1, "resolver_failed", bool(v)))),
+    FaultDef("inverter_pump", "Hybrid", "Inverter coolant pump failed", TOGGLE,
+             "the pump's speed signal is missing → P0A93; under load the inverter overheats (P0A78), power falls",
+             family=H, apply=_hybrid(lambda s, v, c: setattr(s.plant, "inverter_pump_failed", bool(v)))),
+    FaultDef("dcdc", "Hybrid", "DC-DC converter failed", TOGGLE,
+             "the 12 V battery is no longer charged → P0A94; it runs down", family=H,
+             apply=_hybrid(lambda s, v, c: setattr(s.plant, "dcdc_failed", bool(v)))),
+    FaultDef("charger", "Hybrid", "On-board charger failed", TOGGLE,
+             "plug-in: plugged in, but no charge flows → P0D27", family=H, needs="plugin",
+             apply=_hybrid(lambda s, v, c: setattr(s.plant, "charger_failed", bool(v)))),
+    FaultDef("pilot", "Hybrid", "Charge point pilot signal missing", TOGGLE,
+             "plug-in: the plug is in, but the charge point never signals: no charging → P0CF4", family=H,
+             needs="plugin", apply=_hybrid(lambda s, v, c: setattr(s.plant, "pilot_fault", bool(v)))),
+    FaultDef("s_batt_temp", "Sensors", "Hybrid battery temperature sensor", SENSOR,
+             "circuit → P0A9D/P0A9E; offset → P0A9C (sensors disagree)", channel="batt_temp1",
+             modes=_CIRCUIT + (OFFSET,), amounts={OFFSET: ("°C", -40, 40, 25, 1.0)}, family=H),
+    FaultDef("s_batt_current", "Sensors", "Hybrid battery current sensor", SENSOR,
+             "open → P0ABF (the pack's voltage moves but the sensor reads nothing)", channel="batt_current",
+             modes=(OPEN,), family=H),
+]
+
+
+def applies(d: FaultDef, family: str, gearbox: str, plug_in: bool = False) -> bool:
+    """Whether a fault exists on this car (engine family, gearbox, plug-in). The hybrid's engine is the petrol
+    engine, so the petrol faults apply to it too."""
+    fam_ok = not d.family or d.family == family or (d.family == "petrol" and family == "hybrid")
+    if family == "hybrid" and d.key in NOT_ON_HYBRID:
+        return False
+    needs_ok = (d.needs != "automatic" or gearbox == "automatic") and (d.needs != "plugin" or plug_in)
+    return fam_ok and needs_ok
 
 
 BY_KEY = {f.key: f for f in FAULTS}

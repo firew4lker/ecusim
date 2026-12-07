@@ -96,6 +96,7 @@ class Plant:
         cam_eff = self.cam_deg - 0.5 * self.cam_offset_deg
         ve = VE_RPM(rpm) * (1.0 + 0.0015 * cam_eff * clamp((rpm - 1500.0) / 2000.0, 0.0, 1.0))
         ve *= 1.0 - 0.004 * abs(self.cam_offset_deg)
+        ve *= self.spec.ve_scale
         if not key_on:
             throttle_cmd = 0.0
         elif not act.throttle_enable:
@@ -132,6 +133,16 @@ class Plant:
         eng.klsa = self.klsa
         spark = act.spark_deg
 
+        self._drive(dt, act, drv, spark)
+        self._after_combustion(dt, act, drv, air_gps)
+
+    def _drive(self, dt: float, act: Actuators, drv: DriverInputs, spark: float) -> None:
+        """Engine torque, starter and the driveline (manual or automatic). The hybrid overrides this."""
+        env = self.env
+        th = self.thermal
+        eng = self.engine
+        rpm = eng.rpm
+        key_on = drv.ecu_powered
         veh = self.vehicle
         veh.coolant_c, veh.ambient_c = th.coolant_c, env.ambient_c
         if veh.auto is not None:
@@ -164,6 +175,17 @@ class Plant:
             integrate=False,
         )
         veh.step(dt, eng, drv.clutch, drv.brake, drv.handbrake)
+
+    def _after_combustion(self, dt: float, act: Actuators, drv: DriverInputs, air_gps: float) -> None:
+        """Fuel used, exhaust, cooling and the electrical system (``air_gps``: the airflow at the start of the
+        step, which the intake-air temperature model uses)."""
+        env = self.env
+        baro_pa = env.baro_kpa * 1000.0
+        th = self.thermal
+        eng = self.engine
+        key_on = drv.ecu_powered
+        spark = act.spark_deg
+        veh = self.vehicle
         self.vehicle_kmh = veh.kmh
         self.fuel_l = max(0.0, self.fuel_l - sum(self.fuel.injected) / 0.745 * dt)
         self.fuel.pressure_factor = self.fuel_pressure_factor if self.fuel_l > 0.05 else 0.0
@@ -196,6 +218,13 @@ class Plant:
             air_gps,
         )
 
+        self._electrical(dt, act, drv)
+
+    def _electrical(self, dt: float, act: Actuators, drv: DriverInputs) -> None:
+        """Battery, alternator and the starter's current. The hybrid overrides this (DC-DC converter)."""
+        eng = self.engine
+        key_on = drv.ecu_powered
+        starter_on = self.starter_engaged
         noload = self.spec.starter_noload_rpm
         starter_frac = clamp(1.0 - eng.rpm / noload, 0.0, 1.0)
         self.elec.step(

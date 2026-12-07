@@ -88,6 +88,10 @@ def capture(sim: Simulator, info: VehicleInfo) -> tuple[dict, dict]:
         "ecu": sim.ecu.export_kam(),
         "tcm": sim.tcm.dtc.export() if sim.tcm is not None else None,
         "vehicle": {"odometer_m": p.vehicle.odometer_m, "trip_m": p.vehicle.trip_m, "fuel_l": p.fuel_l},
+        # hybrid: the battery's charge is physical; the modules keep their learning and codes (DESIGN §18)
+        "hybrid": {"soc": p.battery.soc, "age": p.battery.age, "bms_soc": sim.bms.soc, "soh": sim.bms.soh,
+                   "ev_km": sim.hcm.ev_km_since_engine, "hcm_dtc": sim.hcm.dtc.export(),
+                   "bms_dtc": sim.bms.dtc.export()} if sim.hcm is not None else None,
         # diesel: what the particulate filter holds is physical, it stays in the car (DESIGN §17.3)
         "dpf": {"soot_g": p.exhaust.soot_g, "ash_g": p.exhaust.ash_g} if hasattr(p.exhaust, "soot_g") else None,
         "thermal": {
@@ -165,6 +169,14 @@ class StateStore:
             sim.plant.vehicle.odometer_m = float(veh.get("odometer_m", 0.0))
             sim.plant.vehicle.trip_m = float(veh.get("trip_m", 0.0))
             sim.plant.fuel_l = float(veh.get("fuel_l", sim.plant.fuel_l))
+            hyb = kam.get("hybrid")
+            if hyb and sim.hcm is not None and same_ecm:
+                sim.plant.battery.soc = float(hyb.get("soc", sim.plant.battery.soc))
+                sim.bms.soc = float(hyb.get("bms_soc", sim.bms.soc))
+                sim.bms.soh = float(hyb.get("soh", sim.bms.soh))
+                sim.hcm.ev_km_since_engine = float(hyb.get("ev_km", 0.0))
+                sim.hcm.dtc.load(hyb.get("hcm_dtc", {}))
+                sim.bms.dtc.load(hyb.get("bms_dtc", {}))
             dpf = kam.get("dpf")
             if dpf and hasattr(sim.plant.exhaust, "soot_g"):
                 sim.plant.exhaust.soot_g = float(dpf.get("soot_g", sim.plant.exhaust.soot_g))

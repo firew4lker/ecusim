@@ -66,6 +66,9 @@ class TraceEntry:
 MODULE_ADDR = {
     "ECM": ({"request": 0x7E0, "response": 0x7E8}, {"request": 0x18DA10F1, "response": 0x18DAF110}),
     "TCM": ({"request": 0x7E1, "response": 0x7E9}, {"request": 0x18DA18F1, "response": 0x18DAF118}),
+    # the hybrid's modules (DESIGN §18.5)
+    "HCM": ({"request": 0x7E2, "response": 0x7EA}, {"request": 0x18DA1AF1, "response": 0x18DAF11A}),
+    "BMS": ({"request": 0x7E3, "response": 0x7EB}, {"request": 0x18DA1BF1, "response": 0x18DAF11B}),
 }
 MODULE_DELAY_S = 0.004  # each further module answers a functional request a little later
 

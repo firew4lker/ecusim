@@ -4,6 +4,25 @@
 from __future__ import annotations
 
 DESCRIPTIONS: dict[str, str] = {
+    # Hybrid: HCM and BMS (DESIGN §18.6)
+    "P0A0A": "High voltage system interlock circuit",
+    "P0A0F": "Engine failed to start",
+    "P0A3F": "Drive motor A position sensor circuit",
+    "P0A4B": "Generator position sensor circuit",
+    "P0A78": "Drive motor A inverter performance",
+    "P0A7E": "Hybrid battery pack over temperature",
+    "P0A7F": "Hybrid battery pack deterioration",
+    "P0A80": "Replace hybrid battery pack",
+    "P0A81": "Hybrid battery cooling fan 1 control circuit",
+    "P0A93": "Inverter cooling system performance",
+    "P0A94": "DC/DC converter performance",
+    "P0A9C": "Hybrid battery temperature sensor range/performance",
+    "P0A9D": "Hybrid battery temperature sensor circuit low",
+    "P0A9E": "Hybrid battery temperature sensor circuit high",
+    "P0AA6": "Hybrid battery voltage system isolation fault",
+    "P0ABF": "Hybrid battery current sensor circuit",
+    "P0CF4": "Battery charger control pilot signal implausible",
+    "P0D27": "Battery charger A input voltage too low",
     # Diesel (DESIGN §17.7)
     "P0001": "Fuel volume regulator (inlet metering valve) control circuit",
     "P0045": "Turbocharger boost control (VGT actuator) circuit",

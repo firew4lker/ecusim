@@ -164,4 +164,5 @@ def v_to_pos(v: float) -> float:
 
 
 OPEN_VOLTS.update({"boost": 0.0, "rail": 0.0, "dpf_dp": 0.0, "egt1": VREF, "egt2": VREF, "egt3": VREF,
-                   "fuel_temp": VREF, "charge": VREF, "egr_pos": 0.0})
+                   "fuel_temp": VREF, "charge": VREF, "egr_pos": 0.0,
+                   "batt_temp1": VREF, "batt_temp2": VREF, "batt_temp3": VREF})

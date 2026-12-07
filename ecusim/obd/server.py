@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from ..ecu.diag.codes import encode_dtc
-from .pids import DIESEL_ONLY_PIDS, MODE01, SUPPORT_PIDS, active_support_pids, support_bitmap
+from .pids import DIESEL_ONLY_PIDS, MODE01, MODULE_ONLY_PIDS, SUPPORT_PIDS, active_support_pids, support_bitmap
 from .vehicle_info import VehicleInfo
 
 NRC_SERVICE_NOT_SUPPORTED = 0x11
@@ -44,7 +44,7 @@ class ObdServer:
         self.info = info or VehicleInfo()
         self.cfg = config or ServerConfig()
         self.on_clear = on_clear
-        self.mode01_pids = set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS  # the gear is the TCM's (DESIGN §15.7)
+        self.mode01_pids = set(MODE01) - MODULE_ONLY_PIDS - DIESEL_ONLY_PIDS  # the gear is the TCM's (DESIGN §15.7)
         self.freeze_pids = FREEZE_PIDS
         self.mode09 = {
             0x02: lambda d: (1, self.info.vin_bytes),
@@ -190,6 +190,21 @@ def tcm_server(source: Callable[[], dict | None], info, on_clear: Callable[[], N
     srv = ObdServer(source, info, on_clear=on_clear)
     srv.mode01_pids = {0x01, 0xA4}
     srv.freeze_pids = {0x02, 0x0C, 0x0D, 0xA4}
+    srv.mode09 = {
+        0x04: lambda d: (1, info.calid_bytes),
+        0x06: lambda d: (1, info.cvn_bytes),
+        0x0A: lambda d: (1, info.ecu_name_bytes),
+    }
+    return srv
+
+
+def hybrid_module_server(source: Callable[[], dict | None], info, pids: set[int],
+                         on_clear: Callable[[], None] | None = None) -> ObdServer:
+    """Generic OBD for the hybrid's own modules (DESIGN §18.5): the hybrid control module and the battery
+    module each answer their monitor status, a few PIDs, their codes and freeze frame, and Mode 09 identity."""
+    srv = ObdServer(source, info, on_clear=on_clear)
+    srv.mode01_pids = {0x01} | set(pids)
+    srv.freeze_pids = {0x02} | set(pids)
     srv.mode09 = {
         0x04: lambda d: (1, info.calid_bytes),
         0x06: lambda d: (1, info.cvn_bytes),

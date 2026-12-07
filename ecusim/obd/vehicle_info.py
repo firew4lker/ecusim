@@ -140,3 +140,39 @@ class TcmInfo(VehicleInfo):
     @property
     def cvn_bytes(self) -> bytes:
         return _tcm_calibration_crc().to_bytes(4, "big")
+
+
+def _module_crc(*modules) -> int:
+    parts = [f"{n}={getattr(m, n)!r}" for m in modules for n in sorted(dir(m)) if n.isupper()]
+    return zlib.crc32("\n".join(parts).encode())
+
+
+@dataclass
+class HcmInfo(VehicleInfo):
+    """Mode 09 identity of the hybrid control module."""
+
+    calid: str = "SIM-HCM-H0101"
+    ecu_acronym: str = "HCM"
+    ecu_name: str = "HybridControl"
+
+    @property
+    def cvn_bytes(self) -> bytes:
+        from .. import hcm
+        from ..calib import hybrid
+
+        return _module_crc(hcm, hybrid).to_bytes(4, "big")
+
+
+@dataclass
+class BmsInfo(VehicleInfo):
+    """Mode 09 identity of the hybrid battery module."""
+
+    calid: str = "SIM-BMS-B0101"
+    ecu_acronym: str = "BECM"
+    ecu_name: str = "BatteryEnergyCtl"
+
+    @property
+    def cvn_bytes(self) -> bytes:
+        from .. import bms
+
+        return _module_crc(bms).to_bytes(4, "big")

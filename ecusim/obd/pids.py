@@ -169,6 +169,7 @@ _DEFS: list[Pid] = [
     Pid(0x4D, "Time run with MIL on", "min", 2, lambda d: u16(d["time_mil"]), lambda b: _w(b)),
     Pid(0x4E, "Time since codes cleared", "min", 2, lambda d: u16(d["time_clear"]), lambda b: _w(b)),
     Pid(0x51, "Fuel type", "", 1, lambda d: bytes([d.get("fuel_type", 0x01)]), lambda b: b[0]),
+    Pid(0x5B, "Hybrid battery pack remaining life", "%", 1, lambda d: pct8(d["batt_life"]), lambda b: b[0] * 100 / 255),
     Pid(0x5C, "Engine oil temperature", "°C", 1, lambda d: temp8(d["oil"]), lambda b: b[0] - 40),
     Pid(0x5E, "Engine fuel rate", "L/h", 2, lambda d: u16(d["fuel_rate"] * 20.0), lambda b: _w(b) / 20),
     # Torque and transmission (DESIGN §15.5, §15.7)
@@ -221,6 +222,8 @@ _DEFS: list[Pid] = [
 
 MODE01: dict[int, Pid] = {p.pid: p for p in _DEFS}
 # Only a diesel ECM answers these (its obd_values carry the data); the petrol ECM's default list leaves them out
+# Answered by another module than the ECM: the TCM's gear, the hybrid battery module's pack life
+MODULE_ONLY_PIDS = frozenset({0xA4, 0x5B})
 DIESEL_ONLY_PIDS = frozenset({0x23, 0x2C, 0x2D, 0x5D, 0x69, 0x6A, 0x6B, 0x6D, 0x70, 0x71, 0x75, 0x77, 0x78, 0x7A,
                               0x7C, 0x87, 0x8B, 0xA2})
 SUPPORT_PIDS = (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0, 0xE0)

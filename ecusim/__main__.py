@@ -20,9 +20,9 @@ from .elm.cli_args import apply as apply_elm
 from .elm.emulator import CarLink
 from .elm.manager import ElmManager
 from .obd.can_transport import CanConfig, EcuCanServer
-from .obd.server import ObdServer, ServerConfig, tcm_server
+from .obd.server import ObdServer, ServerConfig, hybrid_module_server, tcm_server
 from .calib.engines import DEFAULT_ENGINE, ENGINES
-from .obd.vehicle_info import TcmInfo, VehicleInfo, vin_is_valid
+from .obd.vehicle_info import BmsInfo, HcmInfo, TcmInfo, VehicleInfo, vin_is_valid
 from .persistence import StateStore, capture
 from .runtime import RealtimeRunner
 from .sim import Simulator
@@ -92,7 +92,11 @@ def main(argv: list[str] | None = None) -> int:
                     tty_baudrate=args.tty_baudrate)
     obd_tcm = tcm_server(lambda: runner.latest_tcm, TcmInfo(vin=info.vin, region=info.region),
                          on_clear=lambda: runner.submit(lambda s: s.tcm.dtc.clear() if s.tcm else None))
-    modules = [("TCM", obd_tcm.handle)]
+    obd_hcm = hybrid_module_server(lambda: runner.latest_hcm, HcmInfo(vin=info.vin, region=info.region), {0x0D},
+                                   on_clear=lambda: runner.submit(lambda s: s.hcm.dtc.clear() if s.hcm else None))
+    obd_bms = hybrid_module_server(lambda: runner.latest_bms, BmsInfo(vin=info.vin, region=info.region), {0x5B},
+                                   on_clear=lambda: runner.submit(lambda s: s.bms.dtc.clear() if s.bms else None))
+    modules = [("TCM", obd_tcm.handle), ("HCM", obd_hcm.handle), ("BMS", obd_bms.handle)]
     can_srv = None if args.no_can else EcuCanServer(cfg, obd.handle, runner.powered, modules=modules)
     car = CarLink(obd.handle, runner.powered, lambda: float(runner.latest.get("vbatt", 12.6)),
                   lambda: (cfg.extended, cfg.bitrate, cfg.padding), modules=modules)

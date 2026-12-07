@@ -300,7 +300,9 @@ class InfoDisplay(QWidget):
 
 
 def gear_label(s: dict) -> str:
-    """What the cluster shows: N, R, 1-6 (manual); P, R, N, D3, M4 (automatic)."""
+    """What the cluster shows: N, R, 1-6 (manual); P, R, N, D3, M4 (automatic); P R N D B (hybrid)."""
+    if s.get("hybrid"):
+        return "PRNDB"[int(s.get("hyb_selector", 0)) % 5]
     if s.get("automatic"):
         sel = "PRNDM"[int(s.get("selector", 0)) % 5]
         g = int(s.get("tcm_gear", 0))
@@ -320,9 +322,10 @@ def coolant_fraction(ect: float) -> float:
 
 
 class Cluster(QWidget):
-    LAMPS = [("CHECK", AMBER), ("EPC", AMBER), ("GLOW", AMBER), ("DPF", AMBER), ("BATT", RED), ("OIL", RED),
-             ("TEMP", RED), ("BRAKE", RED), ("FAN", BLUE), ("LIGHTS", GREEN)]
+    LAMPS = [("READY", GREEN), ("EV", GREEN), ("CHECK", AMBER), ("EPC", AMBER), ("GLOW", AMBER), ("DPF", AMBER),
+             ("BATT", RED), ("OIL", RED), ("TEMP", RED), ("BRAKE", RED), ("FAN", BLUE), ("LIGHTS", GREEN)]
     DIESEL_LAMPS = ("GLOW", "DPF")
+    HYBRID_LAMPS = ("READY", "EV")
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -357,11 +360,17 @@ class Cluster(QWidget):
         outer.addLayout(top, 1)
         outer.addLayout(lamp_row)
         self.set_diesel(False)
+        self.set_hybrid(False)
 
     def set_diesel(self, diesel: bool) -> None:
         """Glow-plug and DPF lamps only on the diesel's cluster."""
         for name in self.DIESEL_LAMPS:
             self.lamps[name].setVisible(diesel)
+
+    def set_hybrid(self, hybrid: bool) -> None:
+        """READY and EV lamps only on the hybrid's cluster."""
+        for name in self.HYBRID_LAMPS:
+            self.lamps[name].setVisible(hybrid)
 
     def update_from(self, s: dict, mil: int, ecu_mode: int) -> None:
         powered = s["key"] >= 2
@@ -374,7 +383,21 @@ class Cluster(QWidget):
         self.info.odometer = s["odometer_km"]
         self.info.trip = s["trip_km"]
         self.info.ambient = s["ambient_c"]
-        if auto and s.get("selector_refused"):
+        hyb = bool(s.get("hybrid"))
+        refused = int(s.get("ready_refused", 0))
+        if hyb and s["key"] == 3 and refused == 1:
+            self.info.message, self.info.message_color = "PRESS BRAKE TO START", AMBER
+        elif hyb and refused == 2:
+            self.info.message, self.info.message_color = "UNPLUG TO DRIVE", AMBER
+        elif hyb and (refused == 3 or s.get("hybrid_fault")):
+            self.info.message, self.info.message_color = "CHECK HYBRID SYSTEM", AMBER
+        elif hyb and s.get("charging"):
+            self.info.message, self.info.message_color = f"CHARGING {s.get('soc', 0.0):.0f} %", GREEN
+        elif hyb and s.get("selector_refused"):
+            self.info.message, self.info.message_color = "PRESS BRAKE TO SHIFT", AMBER
+        elif hyb and s.get("ready"):
+            self.info.message, self.info.message_color = f"BATTERY {s.get('soc', 0.0):.0f} %", GREEN
+        elif auto and s.get("selector_refused"):
             self.info.message, self.info.message_color = "PRESS BRAKE TO SHIFT", AMBER
         elif auto and s["key"] == 3 and not s["starter"]:
             self.info.message, self.info.message_color = "SELECT P OR N TO START", AMBER
@@ -392,7 +415,7 @@ class Cluster(QWidget):
             self.info.message, self.info.message_color = "DPF FULL - DRIVE AT SPEED", AMBER
         else:
             self.info.message = ""
-        engine_off = s["rpm"] < 400
+        engine_off = s["rpm"] < 400 and not s.get("ready")  # a READY hybrid with its engine stopped is running
         bulb_check = powered and engine_off
         lamps = {
             "CHECK": mil if powered and not engine_off else (1 if bulb_check else 0),
@@ -404,6 +427,8 @@ class Cluster(QWidget):
             "FAN": 1 if powered and s["fan"] > 0 else 0,
             "LIGHTS": 1 if s["lights"] else 0,
             "GLOW": 1 if powered and s.get("glow_lamp") else 0,
+            "READY": 1 if s.get("ready") else 0,
+            "EV": 1 if s.get("ready") and s.get("hcm_mode") in (1.0, 2.0, 6.0) and s["rpm"] < 50 else 0,
             "DPF": 1 if powered and (s.get("dpf_lamp") or (bulb_check and s.get("diesel"))) else 0,
         }
         for k, v in lamps.items():

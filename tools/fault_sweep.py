@@ -6,6 +6,10 @@ print which DTCs the ECU set, next to what the catalogue expects. Takes ~2.5 min
     python3 tools/fault_sweep.py                           # 1.6, engine faults on the manual car
     python3 tools/fault_sweep.py --engine 2.0 --automatic  # 2.0, every fault on the automatic car
     python3 tools/fault_sweep.py --engine 1.6d             # the diesel's faults (petrol-only ones are skipped)
+    python3 tools/fault_sweep.py --engine 2.0p             # the plug-in hybrid (eCVT cycle; charger faults plugged in)
+
+On the hybrids the engine's own faults run in inspection mode (the engine keeps running), as a technician
+would test them: otherwise the engine may hardly run in a short drive and its monitors never get a chance.
 
 Transmission faults always run on the automatic car.
 """
@@ -32,7 +36,8 @@ COLD = {"wb_heater", "nb_heater", "thermostat_open", "evap_leak", "gas_cap", "ve
 
 def run(key: str, mode: str, engine: str = "1.6", all_auto: bool = False):
     cold = key in COLD
-    auto = all_auto or BY_KEY[key].needs == "automatic"
+    hybrid = variant(engine).family == "hybrid"
+    auto = all_auto or BY_KEY[key].needs == "automatic" or hybrid  # the hybrid drives like an automatic
     sim = Simulator(ambient_c=20.0, seed=3, gearbox="automatic" if auto else "manual", engine=engine)
     if not cold:
         sim.plant.set_warm()
@@ -40,13 +45,25 @@ def run(key: str, mode: str, engine: str = "1.6", all_auto: bool = False):
     sim.faults.set(FaultSetting(key, mode=mode, cylinder=3))
     sim.run(0.1)
     started = sim.start_engine(max_crank_s=8.0) > 0
+    if hybrid and BY_KEY[key].family != "hybrid":
+        sim.ecu.inspection = True
     if started:
         (automatic_drive_cycle if auto else standard_drive_cycle)(sim, cruise_s=400.0 if cold else 150.0)
+    if hybrid and BY_KEY[key].needs == "plugin":
+        sim.driver.key = "off"  # park, switch off and plug in: the charger faults show while charging
+        sim.plant.plug_connected = True
+        sim.run(60.0)
     d = sim.ecu.diag
     codes = sorted(set(d.dtc.pending) | set(d.dtc.confirmed))
     if sim.tcm is not None:  # the TCM's own memory, as a scan tool reads it from the second module
         codes += [f"TCM:{c}" for c in sorted(set(sim.tcm.dtc.pending) | set(sim.tcm.dtc.confirmed))]
-    return key, mode, started, codes, sim.ecu.limp or bool(sim.tcm and sim.tcm.limp)
+    for name in ("hcm", "bms"):  # the hybrid's modules
+        m = getattr(sim, name)
+        if m is not None:
+            codes += [f"{name.upper()}:{c}" for c in sorted(set(m.dtc.pending) | set(m.dtc.confirmed))]
+    limp = sim.ecu.limp or bool(sim.tcm and sim.tcm.limp) or bool(sim.hcm and (sim.hcm.engine_failed
+                                                                                or sim.hcm.mg1_failed or sim.hcm.mg2_failed))
+    return key, mode, started, codes, limp
 
 
 def main() -> int:
@@ -54,8 +71,11 @@ def main() -> int:
     ap.add_argument("--engine", choices=list(ENGINES), default="1.6")
     ap.add_argument("--automatic", action="store_true", help="run the engine faults on the automatic car too")
     args = ap.parse_args()
-    family = variant(args.engine).family
-    jobs = [(d.key, m, args.engine, args.automatic) for d in FAULTS if applies(d, family, "automatic")
+    v = variant(args.engine)
+    family = v.family
+    gearbox = "ecvt" if family == "hybrid" else "automatic"
+    plug_in = bool(v.hybrid and v.hybrid.plug_in)
+    jobs = [(d.key, m, args.engine, args.automatic) for d in FAULTS if applies(d, family, gearbox, plug_in)
             for m in (d.modes if d.kind == SENSOR else ("",))]
     t0 = time.time()
     with Pool(8) as pool:

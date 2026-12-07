@@ -100,7 +100,7 @@ def standard_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: f
     d = ScriptedDriver(sim, every_s=rec_every_s)
 
     def alive() -> bool:
-        return sim.ecu.mode == "run"
+        return sim.started  # engine running (a hybrid: READY)
 
     d.wait(70.0)
     if alive():
@@ -135,7 +135,7 @@ def automatic_drive_cycle(sim: Simulator, cruise_s: float = 150.0, rec_every_s: 
     d = ScriptedDriver(sim, every_s=rec_every_s)
 
     def alive() -> bool:
-        return sim.ecu.mode == "run"
+        return sim.started  # engine running (a hybrid: READY)
 
     d.wait(60.0)
     if alive():

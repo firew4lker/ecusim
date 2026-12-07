@@ -1,8 +1,8 @@
 # ECU simulator
 
 A simulated engine control unit for teaching and scan-tool testing. It models a ~2015 car with a DOHC
-port-injected petrol engine (1.6 L or 2.0 L) or a 1.6 L common-rail turbo diesel, and a 6-speed manual or
-automatic gearbox, and answers generic OBD-II (SAE J1979) requests over a real CAN bus, so any scan tool can read
+port-injected petrol engine (1.6 L or 2.0 L), a 1.6 L common-rail turbo diesel, or a power-split hybrid or plug-in
+hybrid, and a 6-speed manual or automatic gearbox, and answers generic OBD-II (SAE J1979) requests over a real CAN bus, so any scan tool can read
 it like a car.
 
 ![ECU Simulator: a vacuum leak driving the fuel trims](docs/images/vacuum_leak_charts.png)
@@ -15,6 +15,9 @@ it like a car.
 - **Common-rail turbo diesel** (selectable): variable-geometry turbo, EGR, glow plugs, oxidation catalyst and
   particulate filter with active and service regeneration; diesel PIDs (rail pressure, boost, VGT, EGR, exhaust
   temperatures, DPF), the compression-ignition readiness monitors and about 30 diesel trouble codes.
+- **Hybrid and plug-in hybrid** (selectable): power-split eCVT with two motor-generators, an engine that starts
+  and stops by itself, regenerative braking, a high-voltage battery with its safety systems, plug-in charging; a
+  hybrid control module and a battery module as further modules on the bus, with their own codes (P0Axx).
 - **6-speed automatic** (selectable): torque converter with lock-up, shift schedule, kickdown, manual mode, and
   its own **TCM** as a second diagnostic module with transmission codes (P07xx).
 - **ELM327 adapter emulation**: phone apps and PC programs connect over Wi-Fi/TCP, a virtual or real serial
@@ -140,7 +143,7 @@ Real adapter, e.g. CANable with slcan firmware, wired to a female OBD-II connect
 .venv/bin/python -m ecusim --interface slcan --channel /dev/ttyACM0 --bitrate 500000 --start
 ```
 
-Add `--state-dir DIR` to keep ECU memory between runs, `--gearbox automatic` for the automatic (its TCM answers at 0x7E1/0x7E9), `--engine 2.0` for the 2.0 L, `--engine 1.6d` for the diesel. Console commands: `on`, `off`, `start`, `pedal <0-100>`, `brake <0-100>`, `select P|R|N|D|M`, `status`, `bus`, `elm`, `speed <x>`, `quit`.
+Add `--state-dir DIR` to keep ECU memory between runs, `--gearbox automatic` for the automatic (its TCM answers at 0x7E1/0x7E9), `--engine 2.0` for the 2.0 L, `--engine 1.6d` for the diesel, `--engine 2.0h` / `2.0p` for the hybrids. Console commands: `on`, `off`, `start`, `pedal <0-100>`, `brake <0-100>`, `select P|R|N|D|M`, `status`, `bus`, `elm`, `speed <x>`, `quit`.
 
 ## ELM327 adapter emulation (no CAN hardware)
 

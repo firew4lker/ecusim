@@ -130,6 +130,7 @@ class MainWindow(QMainWindow):
         d.clutch.value_changed.connect(lambda v: self._pedal_from_mouse("clutch", v))
         d.shifter.gear_requested.connect(self._shift)
         d.handbrake.toggled.connect(lambda on: ctl.set_driver(handbrake=on))
+        d.ev.toggled.connect(ctl.set_ev_mode)
         d.ac.toggled.connect(lambda on: ctl.set_driver(ac=on))
         d.lights.toggled.connect(lambda on: ctl.set_driver(lights=on))
         # engine sound (silent while the simulation is paused)
@@ -206,6 +207,13 @@ class MainWindow(QMainWindow):
             return True
         if not press:
             return False
+        if self.ctl.gearbox == "ecvt":
+            if k in AUTO_KEYS or k == Qt.Key.Key_B:
+                self.ctl.set_selector("B" if k == Qt.Key.Key_B else AUTO_KEYS[k])
+                return True
+            if k == Qt.Key.Key_E:
+                self.driver.ev.toggle()
+                return True
         if self.ctl.gearbox == "automatic":
             if k in AUTO_KEYS:
                 self.ctl.set_selector(AUTO_KEYS[k])
@@ -270,6 +278,7 @@ class MainWindow(QMainWindow):
             self.cluster.tach.red_from = getattr(cal, "TACH_RED_RPM", None) or cal.REV_LIMIT_CUT - 200.0
             self.cluster.tach.update()
             self.cluster.set_diesel(self.ctl.family == "diesel")
+            self.cluster.set_hybrid(self.ctl.family == "hybrid")
 
     def _refresh(self) -> None:
         s = self.ctl.latest
@@ -283,7 +292,10 @@ class MainWindow(QMainWindow):
         if self._gearbox != self.ctl.gearbox:
             self._gearbox = self.ctl.gearbox
             self.driver.set_gearbox(self._gearbox)
-        if s.get("automatic"):
+        if s.get("hybrid"):
+            sel = "PRNDB"[int(s.get("hyb_selector", 0)) % 5]
+            self.driver.selector.show_state(sel, sel, bool(s.get("selector_refused")))
+        elif s.get("automatic"):
             sel = "PRNDM"[int(s.get("selector", 0)) % 5]
             self.driver.selector.show_state(sel, gear_label(s), bool(s.get("selector_refused")))
         else:

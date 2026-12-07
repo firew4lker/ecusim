@@ -3,7 +3,7 @@
 
 import pytest
 
-from ecusim.obd.pids import DIESEL_ONLY_PIDS, MODE01, active_support_pids, decode_bitmap, support_bitmap
+from ecusim.obd.pids import DIESEL_ONLY_PIDS, MODE01, MODULE_ONLY_PIDS, active_support_pids, decode_bitmap, support_bitmap
 from ecusim.obd.server import ObdServer
 from ecusim.obd.vehicle_info import DEFAULT_VIN, VehicleInfo, vin_check_digit, vin_is_valid, with_check_digit
 from ecusim.sim import Simulator
@@ -21,7 +21,7 @@ def base_snapshot(**over):
         "warmups": 0, "purge": 0.0, "fuel_level": 60.0, "evap_pa": -125.0, "baro": 101.0, "cat_temp": 450.0,
         "vbatt": 14.3, "ambient": 15.0, "oil": 95.0, "fuel_rate": 0.85,
         "drv_torque_pct": 30.0, "act_torque_pct": 25.0, "ref_torque_nm": 158.0, "fric_torque_pct": 8.0,
-        "aux_io": (0x02, 0x02), "gear": 3, "gear_ratio": 1.556,
+        "aux_io": (0x02, 0x02), "gear": 3, "gear_ratio": 1.556, "batt_life": 80.0,
     }
     d.update(over)
     return d
@@ -81,7 +81,7 @@ def test_roundtrip_values():
 
 
 def test_support_bitmaps():
-    sup = set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS  # what the petrol ECM supports (the gear PID is the TCM's)
+    sup = set(MODE01) - MODULE_ONLY_PIDS - DIESEL_ONLY_PIDS  # what the petrol ECM supports
     bm = support_bitmap(sup, 0x00)
     assert decode_bitmap(bm, 0x00) == {p for p in sup if p <= 0x20} | {0x20}
     assert active_support_pids(sup) == {0x00, 0x20, 0x40, 0x60, 0x80}
@@ -174,7 +174,7 @@ def test_diag_snapshot_from_running_sim():
     s = ObdServer(lambda: d)
     rpm = MODE01[0x0C].decode(s.handle(b"\x01\x0c", True)[2:4])
     assert 900 < rpm < 1500
-    for pid in sorted(set(MODE01) - {0xA4} - DIESEL_ONLY_PIDS):
+    for pid in sorted(set(MODE01) - MODULE_ONLY_PIDS - DIESEL_ONLY_PIDS):
         resp = s.handle(bytes([0x01, pid]), False)
         assert resp[:2] == bytes([0x41, pid]) and len(resp) == 2 + MODE01[pid].length
     assert s.handle(b"\x01\x23", False) == b"\x7f\x01\x12"  # rail pressure: the diesel's

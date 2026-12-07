@@ -49,6 +49,7 @@ class Vehicle:
         self.grade_pct = 0.0
         self.last_shift_refused = False
         self.auto: AutomaticGearbox | None = None  # set for the automatic gearbox
+        self.ecvt = None  # set for the hybrid's power-split eCVT (plant/hybrid.py)
         self.trailer_kg = 0.0
         self.coolant_c = 15.0  # for the transmission fluid cooler (set by the plant every step)
         self.ambient_c = 15.0
@@ -127,6 +128,9 @@ class Vehicle:
         self.v = v_new
 
     def step(self, dt: float, eng: EngineCore, clutch_pedal: float, brake: float, handbrake: bool) -> None:
+        if self.ecvt is not None:
+            self.ecvt.step(dt, self, eng, self._brake_force(brake, handbrake))
+            return
         if self.auto is not None:
             self.auto.step(dt, self, eng, self._brake_force(brake, handbrake))
             d = abs(self.v) * dt

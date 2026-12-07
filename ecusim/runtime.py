@@ -9,7 +9,7 @@ import threading
 import time
 from typing import Callable
 
-from .obd.datasource import diag_snapshot, tcm_snapshot
+from .obd.datasource import diag_snapshot, module_snapshot, tcm_snapshot
 from .sim import Simulator
 
 MAX_CATCHUP_STEPS = 50
@@ -22,6 +22,8 @@ class RealtimeRunner:
         self.paused = False
         self.latest_diag: dict = diag_snapshot(sim)
         self.latest_tcm: dict | None = tcm_snapshot(sim)
+        self.latest_hcm: dict | None = module_snapshot(sim, "HCM")
+        self.latest_bms: dict | None = module_snapshot(sim, "BMS")
         self.latest: dict = sim.snapshot()
         self.overruns = 0
         self._cmds: queue.Queue[Callable[[Simulator], None]] = queue.Queue()
@@ -35,6 +37,8 @@ class RealtimeRunner:
             self.sim = sim
             self.latest_diag = diag_snapshot(sim)
             self.latest_tcm = tcm_snapshot(sim)
+            self.latest_hcm = module_snapshot(sim, "HCM")
+            self.latest_bms = module_snapshot(sim, "BMS")
             self.latest = sim.snapshot()
 
         self._cmds.put(swap)
@@ -86,5 +90,7 @@ class RealtimeRunner:
             if steps:
                 self.latest_diag = diag_snapshot(sim)
                 self.latest_tcm = tcm_snapshot(sim)
+                self.latest_hcm = module_snapshot(sim, "HCM")
+                self.latest_bms = module_snapshot(sim, "BMS")
                 self.latest = sim.snapshot()
             time.sleep(max(0.0, (1.0 - owed) * dt / max(self.time_scale, 1e-6)) if not self.paused else 0.02)

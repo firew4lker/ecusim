@@ -44,6 +44,7 @@ class EngineSpec:
 
     # Combustion
     eta_ind_peak: float = 0.40
+    ve_scale: float = 1.0  # < 1: late intake-valve closing (Atkinson cycle, the hybrid's engine)
 
     # MAF sensor element tolerance (true reading gain)
     maf_gain: float = 0.99

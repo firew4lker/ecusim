@@ -17,11 +17,22 @@ from ..elm.manager import ElmManager
 from ..faults.manager import FaultSetting
 from ..faults.presets import PresetStore
 from ..obd.can_transport import CanConfig, EcuCanServer
-from ..obd.server import ObdServer, tcm_server
-from ..obd.vehicle_info import TcmInfo, VehicleInfo
+from ..obd.server import ObdServer, hybrid_module_server, tcm_server
+from ..obd.vehicle_info import BmsInfo, HcmInfo, TcmInfo, VehicleInfo
 from ..persistence import CAT_SOAK_TAU_S, COOLANT_SOAK_TAU_S, StateStore, capture, read_config, soaked, write_config
 from ..runtime import RealtimeRunner
 from ..sim import GEARBOXES, Simulator
+
+
+def _clear_module(name: str):
+    """Mode 04 to a hybrid module: clears that module's own codes."""
+
+    def apply(s) -> None:
+        m = getattr(s, name, None)
+        if m is not None:
+            m.dtc.clear()
+
+    return apply
 
 
 class SimController:
@@ -50,6 +61,14 @@ class SimController:
         # The TCM (automatic gearbox) answers as a second module; silent while the car has the manual
         self.obd_tcm = tcm_server(lambda: self.runner.latest_tcm, TcmInfo(vin=self.info.vin, region=self.info.region),
                                   on_clear=self._tcm_mode04)
+        # The hybrid's control module and battery module (DESIGN §18.5); silent on the other cars
+        self.obd_hcm = hybrid_module_server(lambda: self.runner.latest_hcm,
+                                            HcmInfo(vin=self.info.vin, region=self.info.region), {0x0D},
+                                            on_clear=lambda: self.runner.submit(_clear_module("hcm")))
+        self.obd_bms = hybrid_module_server(lambda: self.runner.latest_bms,
+                                            BmsInfo(vin=self.info.vin, region=self.info.region), {0x5B},
+                                            on_clear=lambda: self.runner.submit(_clear_module("bms")))
+        self.modules = [("TCM", self.obd_tcm.handle), ("HCM", self.obd_hcm.handle), ("BMS", self.obd_bms.handle)]
         self.can: EcuCanServer | None = None
         self.can_cfg: CanConfig | None = None
         self.can_error = ""
@@ -57,7 +76,7 @@ class SimController:
         self.presets = PresetStore(Path(state_dir) / "presets.json" if state_dir is not None else None)
         self.runner.start()
         car = CarLink(self.obd.handle, self.runner.powered, lambda: float(self.runner.latest.get("vbatt", 12.6)),
-                      self._car_bus, modules=[("TCM", self.obd_tcm.handle)])
+                      self._car_bus, modules=self.modules)
         self.elm = ElmManager(car, self.config_path)
 
     @property
@@ -178,7 +197,7 @@ class SimController:
     # ------------------------------------------------------------------ CAN
     def connect_can(self, cfg: CanConfig) -> None:
         self.disconnect_can()
-        srv = EcuCanServer(cfg, self.obd.handle, self.runner.powered, modules=[("TCM", self.obd_tcm.handle)])
+        srv = EcuCanServer(cfg, self.obd.handle, self.runner.powered, modules=self.modules)
         try:
             srv.start()
         except Exception as e:  # python-can raises many types depending on the backend
@@ -211,7 +230,9 @@ class SimController:
 
         def apply(s: Simulator) -> None:
             d = s.driver
-            if s.tcm is None or pos not in "PRNDM":
+            if s.tcm is None and s.hcm is None:
+                return
+            if pos not in ("PRNDM" if s.tcm is not None else "PRNDB"):
                 return
             if d.selector == "P" and pos != "P" and d.brake < 0.05:
                 s.selector_refused_t = s.t
@@ -221,6 +242,28 @@ class SimController:
             d.selector = pos
 
         self.runner.submit(apply)
+
+    # ------------------------------------------------------------------ hybrid (DESIGN §18.8)
+    def set_ev_mode(self, on: bool) -> None:
+        self.runner.submit(lambda s: setattr(s.hcm, "ev_button", bool(on)) if s.hcm is not None else None)
+
+    def set_inspection(self, on: bool) -> None:
+        """Inspection mode: the hybrid's engine keeps running (emission tests, completing readiness)."""
+        self.runner.submit(lambda s: setattr(s.ecu, "inspection", bool(on)) if s.hcm is not None else None)
+
+    def set_plugged(self, on: bool) -> None:
+        self.runner.submit(lambda s: setattr(s.plant, "plug_connected", bool(on)) if s.hcm is not None else None)
+
+    def set_charger_kw(self, kw: float) -> None:
+        self.runner.submit(lambda s: setattr(s.plant, "charger_kw", float(kw)) if s.hcm is not None else None)
+
+    def set_charge_target(self, pct: float) -> None:
+        self.runner.submit(lambda s: setattr(s.bms, "charge_target", pct / 100.0) if s.bms is not None else None)
+
+    @property
+    def plug_in(self) -> bool:
+        h = getattr(self.current_sim.plant, "hybrid", None)
+        return bool(h is not None and h.plug_in)
 
     def tip(self, step: int) -> None:
         """+ / - : one gear up or down in manual mode; from D it switches to M."""
@@ -364,6 +407,16 @@ class SimController:
             old.tcm.power_down()
             if new.tcm is not None:
                 new.tcm.dtc.load(old.tcm.dtc.export())
+        if old.hcm is not None and new.hcm is not None:
+            # the same battery, still as charged; the modules keep their learning and codes
+            new.plant.battery.soc = old.plant.battery.soc
+            new.plant.battery.age = old.plant.battery.age
+            new.bms.soc, new.bms.soh = old.bms.soc, old.bms.soh
+            new.hcm.ev_km_since_engine = old.hcm.ev_km_since_engine
+            new.hcm.dtc.load(old.hcm.dtc.export())
+            new.bms.dtc.load(old.bms.dtc.export())
+            new.plant.plug_connected = old.plant.plug_connected
+            new.plant.charger_kw = old.plant.charger_kw
         if hasattr(old.plant.exhaust, "soot_g") and hasattr(new.plant.exhaust, "soot_g"):
             new.plant.exhaust.soot_g = old.plant.exhaust.soot_g  # the same filter, still as full
             new.plant.exhaust.ash_g = old.plant.exhaust.ash_g
