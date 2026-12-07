@@ -46,6 +46,13 @@ class ECM:
         self.tcm_torque_reduction = 0.0  # 0..1, during shifts
         self.drive_engaged = False  # D, M or R engaged: the converter loads the idle
         self.gearbox = "manual"  # set by the simulator; decides PID 65's meaning
+        # Hybrid (DESIGN §18.4): the hybrid control module decides when the engine runs and how hard it works.
+        # On the conventional cars ``hybrid`` stays False and none of this is used.
+        self.hybrid = False
+        self.engine_request = False  # from the HCM: run the engine (MG1 spins it up; the ECM fuels it)
+        self.engine_demand_pct = 0.0  # from the HCM: engine torque request as a pedal-equivalent share
+        self.driver_pedal_pct = 0.0  # the accelerator as the driver presses it (the HCM's input)
+        self.inspection = False  # inspection mode: the engine keeps running (emission tests, readiness)
         self.diag = Diagnostics(self)
         self._power_down()
 
@@ -142,7 +149,7 @@ class ECM:
             self._baro_stable = self._baro_stable + dt if steady else 0.0
             if self._baro_stable > 0.5:
                 self.baro_kpa += (r.map_kpa - self.baro_kpa) * lowpass_alpha(dt, 0.2)
-            if r.rpm > 30.0 and key == KEY_START:
+            if r.rpm > 30.0 and (key == KEY_START or (self.hybrid and self.engine_request)):
                 self.mode = MODE_CRANK
                 self.ect_start = r.ect_c
                 self.iat_start = r.iat_c
@@ -197,10 +204,14 @@ class ECM:
         self.calc_load = clamp(cyl / peak, 0.0, 1.0) if peak > 0.01 else 0.0
 
         self.pedal_pct = 0.0 if self.limp else clamp((r.app_d_pct - 15.0) / 72.0 * 100.0, 0.0, 100.0)
+        if self.hybrid:
+            self.driver_pedal_pct = self.pedal_pct
+            self.pedal_pct = 0.0 if self.limp else clamp(self.engine_demand_pct, 0.0, 100.0)
 
         # ---- catalyst heating request
         eligible = self.mode == MODE_RUN and self.cal.CAT_HEAT_ECT_MIN <= self.ect_start <= self.cal.CAT_HEAT_ECT_MAX
-        want = eligible and self.cal.CAT_HEAT_START_S <= self.t_run < self.cal.CAT_HEAT_END_S and self.air.idle_active
+        light = self.air.idle_active or (self.hybrid and self.engine_demand_pct < 12.0)  # hybrid: HCM warm-up
+        want = eligible and self.cal.CAT_HEAT_START_S <= self.t_run < self.cal.CAT_HEAT_END_S and light
         if want:
             self.cat_heat = min(1.0, self.cat_heat + dt / 1.5)
         else:
@@ -254,6 +265,8 @@ class ECM:
         )
         pw = self.fuel.pw_ms
         act.pw_ms = [0.0 if inp.coil_cut[i] else pw for i in range(4)]  # no fuel into a cylinder without spark
+        if self.hybrid and not self.engine_request:
+            act.pw_ms = [0.0] * 4  # the HCM stops the engine: fuel off (MG1 brings it to rest)
         if self.mode == MODE_CRANK and not self.synced:
             act.spark_deg = 0.0
 
@@ -360,7 +373,7 @@ class ECM:
         act = ind / self.cal.REF_TORQUE_NM * 100.0
         reduction = self.tcm_torque_reduction if running else 0.0
         demand = act / max(0.3, 1.0 - reduction) if reduction > 0.0 else act
-        if self.gearbox == "automatic":
+        if self.gearbox in ("automatic", "ecvt"):
             aux = (0x02, 0x02 if self.drive_engaged else 0x00)  # auto trans: 1 = drive/reverse
         else:
             aux = (0x04, 0x00 if r.neutral_switch or r.clutch_switch else 0x04)  # manual: 1 = in gear

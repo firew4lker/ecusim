@@ -30,8 +30,10 @@ class EngineVariant:
     gear_clutch_nm: float = 450.0  # automatic: gear clutch capacity, turbine side
     tcm_upshift_rpm: float = 6500.0  # automatic, M mode: upshift below the rev limiter
     tcm_shift_scale: float = 1.0  # automatic, D: the shift schedule's upper end (1 = the petrol's, up to 6,000 rpm)
-    family: str = "petrol"  # "diesel": its own plant, sensors and ECM strategy (DESIGN §17)
+    family: str = "petrol"  # "diesel": its own plant, sensors and ECM strategy (DESIGN §17); "hybrid" (§18)
     final_drive: float | None = None  # None: the car's standard final drive
+    vehicle_mass_kg: float | None = None  # None: the car's standard mass
+    hybrid: object = None  # HybridSpec for the hybrids (motors, battery, power split)
 
 
 _K20 = 1.999 / 1.598  # displacement ratio, for values that scale with the engine's size
@@ -96,6 +98,31 @@ ENGINE_VARIANTS: dict[str, EngineVariant] = {
         final_drive=3.65,
     ),
 }
+
+
+def _hybrid_variants() -> dict[str, EngineVariant]:
+    """The power-split hybrid and plug-in hybrid (DESIGN §18): the 2.0 in its efficiency (Atkinson-cycle) tune."""
+    from .hybrid import HYBRID_SPEC, PLUGIN_SPEC
+    from .engine import VE_RPM
+
+    base = ENGINE_VARIANTS["2.0"]
+    atkinson = 0.86  # late intake-valve closing: less charge, more expansion
+    spec = dict(base.spec, ve_scale=atkinson, eta_ind_peak=0.43)
+    cal = dict(base.cal, VE_NOMINAL=Table1D(list(VE_RPM.xs), [y * atkinson for y in VE_RPM.ys]),
+               REF_TORQUE_NM=175.0, IND_TORQUE_FULL_NM=round(178.0 * _K20 * atkinson * 0.43 / 0.40, 1),
+               REV_LIMIT_CUT=5600.0, REV_LIMIT_RESUME=5500.0)
+    common = dict(family="hybrid", spec=spec, cal=cal)
+    return {
+        "2.0h": EngineVariant(key="2.0h", name="2.0 hybrid", label="2.0 L hybrid (power split, eCVT)",
+                              calid="SIM20HYB-E0101", vin_code="2H", vehicle_mass_kg=1420.0, hybrid=HYBRID_SPEC,
+                              **common),
+        "2.0p": EngineVariant(key="2.0p", name="2.0 plug-in hybrid", label="2.0 L plug-in hybrid (eCVT, 14 kWh)",
+                              calid="SIM20PHV-E0101", vin_code="2P", vehicle_mass_kg=1600.0, hybrid=PLUGIN_SPEC,
+                              **common),
+    }
+
+
+ENGINE_VARIANTS.update(_hybrid_variants())
 ENGINES = tuple(ENGINE_VARIANTS)
 
 

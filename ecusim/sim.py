@@ -39,15 +39,23 @@ class Simulator:
         self.env = Environment(ambient_c=ambient_c, baro_kpa=baro_kpa)
         self.family = v.family
         diesel = v.family == "diesel"
+        hybrid = v.family == "hybrid"
+        if hybrid:
+            self.gearbox = gearbox = "ecvt"  # the power split is the transmission (DESIGN §18.1)
         if diesel:
             from .plant.diesel import DieselPlant
 
             self.plant = DieselPlant(self.env, self.rng, DT, spec=engine_spec(engine))
+        elif hybrid:
+            from .plant.hybrid import HybridPlant
+
+            self.plant = HybridPlant(self.env, self.rng, DT, spec=engine_spec(engine), hybrid=v.hybrid)
         else:
             self.plant = Plant(self.env, self.rng, DT, spec=engine_spec(engine))
         veh = self.plant.vehicle
         veh.spec = replace(veh.spec, clutch_max_nm=v.clutch_max_nm,
-                           final_drive=v.final_drive if v.final_drive is not None else veh.spec.final_drive)
+                           final_drive=v.final_drive if v.final_drive is not None else veh.spec.final_drive,
+                           mass_kg=v.vehicle_mass_kg if v.vehicle_mass_kg is not None else veh.spec.mass_kg)
         self.tcm: TCM | None = None
         if gearbox == "automatic":
             veh.auto = AutomaticGearbox(k_stall=v.converter_k, gear_clutch_nm=v.gear_clutch_nm)
@@ -59,6 +67,12 @@ class Simulator:
 
             self.sensors = DieselSensors(self.rng)
             self.ecu = DieselECM(cal=ecu_calibration(engine))
+        elif hybrid:
+            from .sensors.hybrid import HybridSensors
+
+            self.sensors = HybridSensors(self.rng)
+            self.ecu = ECM(cal=ecu_calibration(engine))
+            self.ecu.hybrid = True
         else:
             self.sensors = Sensors(self.rng)
             self.ecu = ECM(cal=ecu_calibration(engine))
@@ -68,6 +82,13 @@ class Simulator:
         self.readings = self.sensors.update(DT, self.plant, self.ecu.act, self.driver)
         self._start_req: tuple[float, float] | None = None
         self.selector_refused_t = -10.0  # last time the shift interlock refused leaving P
+        self.hcm = self.bms = None
+        if hybrid:
+            from .bms import BMS
+            from .hcm import HCM
+
+            self.hcm = HCM(v.hybrid)
+            self.bms = BMS(v.hybrid)
 
     # ------------------------------------------------------------------ stepping
     def step(self) -> None:
@@ -89,6 +110,16 @@ class Simulator:
                            self.ecu.mode == MODE_RUN, self.readings.ect_c)
             self.plant.vehicle.auto.command(cmd, self.plant.engine.rpm)
             self.ecu.diag.dtc.follow_request("P0700", tcm.mil and self.driver.ecu_powered)
+        hcm = self.hcm
+        if hcm is not None:
+            # the hybrid's modules: the BMS (battery, contactors) and the HCM (the powertrain's master)
+            hr = self.sensors.update_hybrid(self.dt, self.plant, self.driver)
+            key = self.driver.key
+            self.bms.step(self.dt, hr, key, hcm.want_ready)
+            cmd = hcm.step(self.dt, hr, self.driver, key, self.ecu, self.bms, self.readings.rpm,
+                           self.readings.vss_kmh)
+            self.plant.cmd = cmd
+            self.ecu.drive_engaged = hcm.ready and self.driver.selector in ("D", "B", "R")
         self.plant.step(self.dt, act, self.driver)
         self.t += self.dt
 
@@ -107,26 +138,35 @@ class Simulator:
         """
         self.driver.key = KEY_ON
         self.run(prime_s)
+        brake = self.driver.brake
+        if self.hcm is not None:
+            self.driver.brake = max(brake, 0.5)  # a hybrid needs the brake pressed to become READY
         self.driver.key = KEY_START
         t0 = self.t
         while self.t - t0 < max_crank_s:
             self.step()
-            if self.ecu.mode == MODE_RUN:
+            if self.started:
                 break
         crank = self.t - t0
         self.driver.key = KEY_ON
-        return crank if self.ecu.mode == MODE_RUN else -1.0
+        self.driver.brake = brake
+        return crank if self.started else -1.0
+
+    @property
+    def started(self) -> bool:
+        """Engine running; for a hybrid: READY (the engine starts and stops on its own)."""
+        return self.hcm.ready if self.hcm is not None else self.ecu.mode == MODE_RUN
 
     def request_start(self, prime_s: float = 1.0, max_crank_s: float = 5.0) -> None:
         """Non-blocking start: key on, wait for the prime, crank until running (or give up)."""
-        if self.ecu.mode == MODE_RUN:
+        if self.started:
             return
         self.driver.key = KEY_ON
         self._start_req = (self.t + prime_s, self.t + prime_s + max_crank_s)
 
     def _advance_start(self) -> None:
         t_crank, t_give_up = self._start_req
-        if self.ecu.mode == MODE_RUN or self.t >= t_give_up or self.driver.key not in (KEY_ON, KEY_START):
+        if self.started or self.t >= t_give_up or self.driver.key not in (KEY_ON, KEY_START):
             if self.driver.key == KEY_START:
                 self.driver.key = KEY_ON
             self._start_req = None
@@ -220,6 +260,7 @@ class Simulator:
             "exh_leak": p.exhaust.pre_sensor_leak,
             "fuel_pump": float(e.act.fuel_pump),
             **self._transmission_snapshot(),
+            **self._hybrid_snapshot(),
         }
 
     def _common_snapshot(self) -> dict[str, float]:
@@ -335,6 +376,48 @@ class Simulator:
             "rpm_target": e.air.target_rpm,
             "throttle_pct": a.throttle * 100.0,
             "tps_a_pct": r.tps_a_pct,
+        }
+
+    HCM_MODES = ("off", "ready", "ev", "starting", "hybrid", "charge", "regen")
+
+    def _hybrid_snapshot(self) -> dict[str, float]:
+        """Hybrid values (DESIGN §18.8): motors, battery, power flow, modes. Empty on the other cars."""
+        h, b = self.hcm, self.bms
+        if h is None:
+            return {}
+        p = self.plant
+        bat = p.battery
+        return {
+            "hybrid": 1.0,
+            "plug_in": float(p.hybrid.plug_in),
+            "ready": float(h.ready),
+            "hcm_mode": float(self.HCM_MODES.index(h.mode)) if h.mode in self.HCM_MODES else 0.0,
+            "engine_req": float(h.engine_on),
+            "engine_target_rpm": h.n_target,
+            "engine_torque_req": h.t_e_req,
+            "wheel_nm": h.wheel_nm,
+            "regen_nm": h.regen_nm,
+            "power_kw": h.p_wheel / 1000.0,
+            "mg1_rpm": p.mg1.rpm,
+            "mg2_rpm": p.mg2.rpm,
+            "mg1_nm": p.mg1.torque,
+            "mg2_nm": p.mg2.torque,
+            "mg1_kw": p.mg1.elec_w / 1000.0,
+            "mg2_kw": p.mg2.elec_w / 1000.0,
+            "soc": b.soc * 100.0,
+            "soc_true": bat.soc * 100.0,
+            "batt_v": bat.terminal_v,
+            "batt_a": bat.current,
+            "batt_kw": bat.power_w / 1000.0,
+            "batt_temp": b.temp_c,
+            "batt_temp_true": bat.temp_c,
+            "p_dis_max": b.p_dis_max / 1000.0,
+            "p_chg_max": b.p_chg_max / 1000.0,
+            "friction_share": p.ecvt.friction_share * 100.0,
+            "inverter_c": p.inverter_temp_c,
+            "dcdc_a": p.elec.alt_a if h.ready else 0.0,
+            "charge_depleting": float(h.charge_depleting),
+            "ev_button": float(h.ev_button),
         }
 
     SELECTORS = "PRNDM"
