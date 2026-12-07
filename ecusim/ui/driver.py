@@ -191,7 +191,7 @@ class Selector(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.buttons: dict[str, QPushButton] = {}
-        for pos in "PRNDM":
+        for pos in "PRNDMB":
             b = QPushButton(pos)
             b.setCheckable(True)
             b.setFixedSize(38, 38)
@@ -204,6 +204,7 @@ class Selector(QWidget):
             self.buttons[pos] = b
             lay.addWidget(b)
         lay.addSpacing(10)
+        self.tips: list[QPushButton] = []
         for txt, step in (("−", -1), ("+", +1)):
             b = QPushButton(txt)
             b.setFixedSize(34, 38)
@@ -211,6 +212,9 @@ class Selector(QWidget):
             b.setToolTip("Manual mode: one gear down / up (from D it switches to M)")
             b.clicked.connect(lambda _c, s=step: self.tip_requested.emit(s))
             lay.addWidget(b)
+            self.tips.append(b)
+        self.buttons["B"].setVisible(False)
+        self.buttons["B"].setToolTip("B: more regenerative braking when you lift off (long descents)")
         lay.addStretch(1)
         self.gear_lbl = QLabel("P")
         f = QFont(self.font())
@@ -221,6 +225,15 @@ class Selector(QWidget):
         self.gear_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.gear_lbl)
         self.setToolTip("Keys: P R N D, + / - (manual mode), 1-6 in M. Leaving P needs the brake.")
+
+    def set_hybrid(self, hybrid: bool) -> None:
+        """The hybrid's selector: P R N D B, no manual mode."""
+        self.buttons["M"].setVisible(not hybrid)
+        self.buttons["B"].setVisible(hybrid)
+        for b in self.tips:
+            b.setVisible(not hybrid)
+        self.setToolTip("Keys: P R N D B. Leaving P needs the brake." if hybrid else
+                        "Keys: P R N D, + / - (manual mode), 1-6 in M. Leaving P needs the brake.")
 
     def show_state(self, selector: str, label: str, refused: bool) -> None:
         for pos, b in self.buttons.items():
@@ -237,13 +250,20 @@ class DriverPanel(QWidget):
                  "mode, 1-6 gear in M · K hold to crank (P or N) · H handbrake · L lights · [ ] hand throttle ∓5% · "
                  "G release it · M sound</small>")
 
+    HELP_HYBRID = ("<small><b>Keys:</b> W/↑ gas · S/↓ brake · K with the brake pressed: READY (the engine starts "
+                   "and stops by itself) · P R N D B selector (brake to leave P) · E EV mode · H handbrake · "
+                   "L lights · M sound</small>")
+
     def set_gearbox(self, gearbox: str) -> None:
-        """Manual: clutch and H-pattern shifter. Automatic: the selector instead."""
-        auto = gearbox == "automatic"
+        """Manual: clutch and H-pattern shifter. Automatic: the selector instead. Hybrid: P R N D B and EV mode."""
+        auto = gearbox in ("automatic", "ecvt")
+        hybrid = gearbox == "ecvt"
         self.clutch.setVisible(not auto)
         self.gear_box.setVisible(not auto)
         self.sel_box.setVisible(auto)
-        self.help_lbl.setText(self.HELP_AUTO if auto else self.HELP_MANUAL)
+        self.selector.set_hybrid(hybrid)
+        self.ev.setVisible(hybrid)
+        self.help_lbl.setText(self.HELP_HYBRID if hybrid else self.HELP_AUTO if auto else self.HELP_MANUAL)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -253,6 +273,9 @@ class DriverPanel(QWidget):
         self.gas = Pedal("GAS", QColor(70, 200, 100))
         self.shifter = Shifter()
         self.handbrake = QCheckBox("Handbrake (H)")
+        self.ev = QCheckBox("EV mode (E)")
+        self.ev.setToolTip("Hybrid: stay electric while the battery and the speed allow it")
+        self.ev.setVisible(False)
         self.ac = QCheckBox("A/C")
         self.lights = QCheckBox("Lights (L)")
         self.sound = QCheckBox("Engine sound (M)")
@@ -265,7 +288,7 @@ class DriverPanel(QWidget):
         for key, label in PROFILE_NAMES.items():
             self.sound_type.addItem(label, key)
         self.sound_type.setToolTip("Stock: the exhaust through a silencer. Sport: a straight pipe.")
-        for w in (self.handbrake, self.ac, self.lights, self.sound, self.volume, self.sound_type):
+        for w in (self.handbrake, self.ac, self.lights, self.sound, self.volume, self.sound_type, self.ev):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
         key_box = QGroupBox("Ignition")
@@ -316,6 +339,7 @@ class DriverPanel(QWidget):
         sl.addWidget(self.handbrake, 0, 0)
         sl.addWidget(self.ac, 0, 1)
         sl.addWidget(self.lights, 1, 0)
+        sl.addWidget(self.ev, 1, 1)
         sl.addWidget(self.sound, 2, 0)
         sl.addWidget(self.volume, 2, 1)
         sl.addWidget(self.sound_type, 3, 0, 1, 2)

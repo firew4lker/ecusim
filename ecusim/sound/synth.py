@@ -113,6 +113,8 @@ class EngineSound:
         clat += 0.6 * np.exp(-ts / 0.003) * np.sin(_TWO_PI * 2300 * ts)
         self.ir_clatter = clat / np.abs(clat).max()
         self._whistle_ph = 0.0
+        self._motor_ph = 0.0
+        self._avas_ph = [0.0, 0.0]
         self._tail = np.zeros(n_ir)  # overlap from events that ring past the block
         self._phase = 0.0  # fraction of the current firing slot (4 slots per cycle, 2 per revolution)
         self._rate = 1.0  # crank speed in this slot relative to the mean: < 1 after a cylinder failed to fire
@@ -242,6 +244,29 @@ class EngineSound:
             phs = self._whistle_ph + np.arange(1, n + 1) * (f / sr)
             self._whistle_ph = float(phs[-1] % 1.0)
             block += np.linspace(w0, w1, n) * (np.sin(_TWO_PI * phs) + 0.3 * self._noise(n, f * 0.8, f * 1.2))
+
+        # ---- hybrid: the traction motor's electrical whine (pole frequency, louder with torque), and the
+        # pedestrian warning sound (AVAS) at walking speeds while READY in gear
+        if s.get("hybrid"):
+            mrpm = abs(float(s.get("mg2_rpm", 0.0)))
+            mt = abs(float(s.get("mg2_nm", 0.0)))
+            m0, m1w = self._smooth("motor", 0.004 * min(1.0, mt / 120.0) * min(1.0, mrpm / 600.0), n, 0.1)
+            if m1w > 1e-6 or m0 > 1e-6:
+                f = mrpm / 60.0 * 4.0  # four pole pairs
+                phs = self._motor_ph + np.arange(1, n + 1) * (f / sr)
+                self._motor_ph = float(phs[-1] % 1.0)
+                block += np.linspace(m0, m1w, n) * (np.sin(_TWO_PI * phs) + 0.4 * np.sin(_TWO_PI * 3 * phs))
+            kmh = abs(float(s.get("kmh", 0.0)))
+            moving_sel = s.get("ready") and int(s.get("hyb_selector", 0)) in (1, 3, 4)  # R, D, B
+            a0, a1 = self._smooth("avas", 0.004 * max(0.0, 1.0 - kmh / 20.0) if moving_sel else 0.0, n, 0.3)
+            if a1 > 1e-6 or a0 > 1e-6:
+                tone = np.zeros(n)
+                for j, base in enumerate((420.0, 630.0)):
+                    f = base * (1.0 + kmh / 40.0)  # the pitch rises with speed so people can hear it approach
+                    phs = self._avas_ph[j] + np.arange(1, n + 1) * (f / sr)
+                    self._avas_ph[j] = float(phs[-1] % 1.0)
+                    tone += np.sin(_TWO_PI * phs)
+                block += np.linspace(a0, a1, n) * 0.5 * tone
 
         # ---- vacuum leak hiss (flow through the hole)
         h0, h1 = self._smooth("hiss", 0.05 * math.sqrt(max(0.0, float(s.get("leak_gps", 0.0)))), n, 0.1)

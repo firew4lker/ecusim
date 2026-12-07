@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 from ..obd.can_transport import CanConfig
 from ..obd.pids import MODE01
 from ..calib.engines import ENGINE_VARIANTS
-from ..obd.pids import DIESEL_ONLY_PIDS
+from ..obd.pids import DIESEL_ONLY_PIDS, MODULE_ONLY_PIDS
 from ..obd.vehicle_info import OBD_STANDARD, vin_is_valid, with_check_digit
 from .controller import SimController
 
@@ -150,14 +150,40 @@ INTERNAL = [
     ("soot_g", "DPF soot (true)", "g", True),
     ("ash_g", "DPF ash (true)", "g", True),
     ("q_true", "Delivered quantity (true)", "mg/stroke", True),
+    # hybrid (shown only when fitted): DESIGN §18.8
+    ("hcm_mode", "Hybrid mode (0 off 1 ready 2 EV 3 start 4 hybrid 5 charge 6 regen)", "", False),
+    ("engine_req", "Engine requested", "0/1", False),
+    ("engine_target_rpm", "Engine speed target", "rpm", False),
+    ("engine_torque_req", "Engine torque request", "Nm", False),
+    ("wheel_nm", "Wheel torque request", "Nm", False),
+    ("power_kw", "Power at the wheels", "kW", False),
+    ("mg1_rpm", "MG1 speed", "rpm", False),
+    ("mg1_nm", "MG1 torque", "Nm", False),
+    ("mg2_rpm", "MG2 speed", "rpm", False),
+    ("mg2_nm", "MG2 torque", "Nm", False),
+    ("soc", "Battery state of charge (BMS)", "%", False),
+    ("batt_v", "Battery voltage", "V", False),
+    ("batt_a", "Battery current (+ discharge)", "A", False),
+    ("batt_kw", "Battery power", "kW", False),
+    ("batt_temp", "Battery temperature", "°C", False),
+    ("p_dis_max", "Discharge power limit", "kW", False),
+    ("p_chg_max", "Charge power limit", "kW", False),
+    ("friction_share", "Friction share of braking", "%", False),
+    ("inverter_c", "Inverter temperature", "°C", False),
+    ("charge_kw", "Charging power", "kW", False),
+    ("ev_km", "Electric distance since the engine ran", "km", False),
+    ("soc_true", "Battery state of charge (true)", "%", True),
+    ("batt_temp_true", "Battery temperature (true)", "°C", True),
 ]
 AUTO_ONLY = {"tcm_gear", "gear_ratio_meas", "tss_rpm", "oss_rpm", "tcc_slip", "tcc_cmd", "torque_red", "tft_read",
              "line_kpa", "tft", "tcc_locked"}
 _DIESEL_START = next(i for i, row in enumerate(INTERNAL) if row[0] == "q_mg")
-DIESEL_ONLY = {row[0] for row in INTERNAL[_DIESEL_START:]}
+_HYBRID_START = next(i for i, row in enumerate(INTERNAL) if row[0] == "hcm_mode")
+DIESEL_ONLY = {row[0] for row in INTERNAL[_DIESEL_START:_HYBRID_START]}
+HYBRID_ONLY = {row[0] for row in INTERNAL[_HYBRID_START:]}
 PETROL_ONLY = {"pw_ms", "spark_deg", "lambda_cmd", "stft_pct", "ltft_pct", "dtrim", "cat_heat", "vvt_deg",
                "throttle_pct", "lambda_true", "mbt_deg", "osc_state", "cat_c", "egt_c"}
-PETROL_PIDS = frozenset(set(MODE01) - DIESEL_ONLY_PIDS)
+PETROL_PIDS = frozenset(set(MODE01) - DIESEL_ONLY_PIDS - MODULE_ONLY_PIDS)
 
 
 class LiveDataPanel(QWidget):
@@ -206,26 +232,31 @@ class LiveDataPanel(QWidget):
     def _apply_truth(self, on: bool) -> None:
         auto = bool(self.ctl.latest.get("automatic"))
         diesel = bool(self.ctl.latest.get("diesel"))
+        hybrid = bool(self.ctl.latest.get("hybrid"))
         for row, (k, _label, _unit, is_truth) in enumerate(INTERNAL):
             self.internal.setRowHidden(row, (is_truth and not on) or (k in AUTO_ONLY and not auto)
-                                       or (k in ("clutch_torque", "gear") and auto)
-                                       or (k in DIESEL_ONLY and not diesel) or (k in PETROL_ONLY and diesel))
+                                       or (k in ("clutch_torque", "gear") and (auto or hybrid))
+                                       or (k in DIESEL_ONLY and not diesel) or (k in PETROL_ONLY and diesel)
+                                       or (k in HYBRID_ONLY and not hybrid))
         # the generic OBD table lists what the fitted engine's ECM supports (and the TCM's gear)
         pids = self.ctl.latest_diag.get("mode01_pids") or PETROL_PIDS
+        hybrid = bool(self.ctl.latest.get("hybrid"))
         for row, pid in enumerate(self.pids):
-            self.obd.setRowHidden(row, pid not in pids and pid != 0xA4)
+            self.obd.setRowHidden(row, pid not in pids and pid != 0xA4 and not (pid == 0x5B and hybrid))
 
     def refresh(self) -> None:
         d = dict(self.ctl.latest_diag, obd_standard=self.ctl.info.obd_standard)
         tcm = self.ctl.runner.latest_tcm
         powered = d.get("powered", False)
-        shown = (bool(self.ctl.latest.get("automatic")), bool(self.ctl.latest.get("diesel")))
+        shown = (bool(self.ctl.latest.get("automatic")), bool(self.ctl.latest.get("diesel")),
+                 bool(self.ctl.latest.get("hybrid")))
         if shown != self._auto_shown:
             self._auto_shown = shown
             self._apply_truth(self.truth.isChecked())
         supported = d.get("mode01_pids") or PETROL_PIDS
+        bms = self.ctl.runner.latest_bms
         for row, pid in enumerate(self.pids):
-            if pid not in supported and pid != 0xA4:
+            if pid not in supported and pid not in MODULE_ONLY_PIDS:
                 continue
             src = d
             if pid == 0xA4:  # the TCM's PID
@@ -234,6 +265,12 @@ class LiveDataPanel(QWidget):
                     self.obd.setItem(row, 4, _item(""))
                     continue
                 src = tcm
+            elif pid == 0x5B:  # the hybrid battery module's PID
+                if bms is None:
+                    self.obd.setItem(row, 2, _item("(no hybrid battery)", align_right=True))
+                    self.obd.setItem(row, 4, _item(""))
+                    continue
+                src = bms
             if powered:
                 raw = MODE01[pid].encode(src)
                 self.obd.setItem(row, 2, _item(_fmt(MODE01[pid].decode(raw)), align_right=True))
@@ -274,6 +311,12 @@ CHART_PRESETS = {
     "Exhaust temps (diesel)": ["egt1_c", "egt2_c", "egt3_c"],
     "Glow plugs / cold start": ["rpm", "glow", "ect_c"],
     "Cylinder balance": ["balance_1", "balance_2", "balance_3", "balance_4"],
+    # hybrid (DESIGN §18.8)
+    "Power split (hybrid)": ["rpm", "mg1_rpm", "mg2_rpm", "engine_target_rpm"],
+    "Motor torques (hybrid)": ["mg1_nm", "mg2_nm", "engine_torque_req"],
+    "Battery (hybrid)": ["soc", "batt_kw", "p_dis_max", "p_chg_max"],
+    "Regeneration (hybrid)": ["kmh", "regen_nm", "friction_share", "batt_kw"],
+    "Charging (plug-in)": ["soc", "charge_kw", "batt_temp"],
 }
 CHART_YRANGE = {"Downstream O2": (0.0, 1.0)}  # fixed scales where autoscaling would exaggerate ripple
 COLORS = ["#ff8c28", "#4aa3ff", "#5ad17a", "#e05555", "#c08cff"]
@@ -598,6 +641,28 @@ class EnvironmentPanel(QWidget):
                                     "driving). The ECU notices from the differential pressure.")
         form.addRow("DPF soot load (diesel)", self.soot_widget)
         self._soot_row_label = form.labelForField(self.soot_widget)
+        self.plug = QCheckBox("Plugged in")
+        self.plug.toggled.connect(ctl.set_plugged)
+        self.charger = QComboBox()
+        self.charger.addItem("3.3 kW", 3.3)
+        self.charger.addItem("6.6 kW", 6.6)
+        self.charger.currentIndexChanged.connect(lambda _i: ctl.set_charger_kw(float(self.charger.currentData())))
+        self.charge_to = QSpinBox()
+        self.charge_to.setRange(50, 100)
+        self.charge_to.setValue(97)
+        self.charge_to.setSuffix(" %")
+        self.charge_to.setPrefix("charge to ")
+        self.charge_to.valueChanged.connect(lambda v: ctl.set_charge_target(float(v)))
+        plug_row = QHBoxLayout()
+        plug_row.setContentsMargins(0, 0, 0, 0)
+        for w in (self.plug, self.charger, self.charge_to):
+            plug_row.addWidget(w)
+        self.plug_widget = QWidget()
+        self.plug_widget.setLayout(plug_row)
+        self.plug_widget.setToolTip("Plug-in hybrid: switch the car off and plug in to charge (it will not drive "
+                                    "while plugged in)")
+        form.addRow("Charging (plug-in)", self.plug_widget)
+        self._plug_row_label = form.labelForField(self.plug_widget)
         form.addRow("Time acceleration", self.scale)
         form.addRow("", self.pause)
         box = QGroupBox("Environment")
@@ -633,6 +698,11 @@ class EnvironmentPanel(QWidget):
             self.ctl.reset_odometer()
 
     def refresh(self) -> None:
+        plug_in = bool(self.ctl.latest.get("plug_in"))
+        if self.plug_widget.isVisible() != plug_in:
+            self.plug_widget.setVisible(plug_in)
+            if self._plug_row_label is not None:
+                self._plug_row_label.setVisible(plug_in)
         diesel = bool(self.ctl.latest.get("diesel"))
         if self.soot_widget.isVisible() != diesel:
             self.soot_widget.setVisible(diesel)
@@ -736,6 +806,9 @@ class VehicleInfoPanel(QWidget):
             self.vin_state.setText(f"<span style='color:#d55'>{e}</span>")
 
     def _fit_gearbox(self) -> None:
+        if self.ctl.family == "hybrid":
+            self.gearbox_state.setText("The hybrid has its own transmission (the power-split eCVT).")
+            return
         want = self.gearbox.currentData()
         if want == self.ctl.gearbox:
             self.gearbox_state.setText("Already fitted.")
@@ -827,6 +900,12 @@ class DiagnosticsPanel(QWidget):
         self.module = QComboBox()
         self.module.addItem("ECM (engine)", "ECM")
         self.module.addItem("TCM (automatic gearbox)", "TCM")
+        self.module.addItem("HCM (hybrid control)", "HCM")
+        self.module.addItem("BMS (hybrid battery)", "BMS")
+        self.inspection = QCheckBox("Inspection mode")
+        self.inspection.setToolTip("Hybrid: the engine keeps running, for emission tests and to complete readiness")
+        self.inspection.toggled.connect(ctl.set_inspection)
+        self.inspection.setVisible(False)
         self.module.setToolTip("Which module's memory to show; a scan tool sees each separately")
         top = QHBoxLayout()
         top.addWidget(self.module)
@@ -836,6 +915,7 @@ class DiagnosticsPanel(QWidget):
         actions.addWidget(clear)
         actions.addWidget(batt)
         actions.addWidget(self.regen)
+        actions.addWidget(self.inspection)
         actions.addStretch(1)
         actions.addWidget(self.soak_h)
         actions.addWidget(soak)
@@ -894,13 +974,22 @@ class DiagnosticsPanel(QWidget):
 
     def refresh(self) -> None:
         self.regen.setVisible(bool(self.ctl.latest.get("diesel")))
+        hybrid = self.ctl.gearbox == "ecvt"
+        self.inspection.setVisible(hybrid)
         auto = self.ctl.gearbox == "automatic"
-        if self.module.isEnabled() != auto:
-            self.module.setEnabled(auto)
-            if not auto:
-                self.module.setCurrentIndex(0)
+        model = self.module.model()
+        for i in range(self.module.count()):
+            mod = self.module.itemData(i)
+            on = mod == "ECM" or (mod == "TCM" and auto) or (mod in ("HCM", "BMS") and hybrid)
+            model.item(i).setEnabled(on)
+        if not model.item(self.module.currentIndex()).isEnabled():
+            self.module.setCurrentIndex(0)
+        self.module.setEnabled(auto or hybrid)
         if self.module.currentData() == "TCM":
             self._refresh_tcm()
+            return
+        if self.module.currentData() in ("HCM", "BMS"):
+            self._refresh_hybrid_module(self.module.currentData())
             return
         self._freeze_pids = FREEZE_PIDS
         d = self.ctl.latest_diag
@@ -939,6 +1028,23 @@ class DiagnosticsPanel(QWidget):
                     self.ff.setItem(row, 1, _item(p.name))
                     self.ff.setItem(row, 2, _item(f"{_fmt(p.decode(p.encode(vals)))} {p.unit}"))
         self._show_mode06(d.get("mode06", {}))
+
+    def _refresh_hybrid_module(self, name: str) -> None:
+        d = (self.ctl.runner.latest_hcm if name == "HCM" else self.ctl.runner.latest_bms) or {}
+        mil = bool(d.get("mon01", (0,))[0] & 0x80)
+        txt, col = (f"{name} requests the MIL", "#e8a000") if mil else ("no MIL request", "#888")
+        self.mil.setText(f"<b style='font-size:15px;color:{col}'>{txt}</b>")
+        s = self.ctl.latest
+        if name == "HCM":
+            self.counters.setText(f"mode <b>{s.get('hcm_mode', 0):.0f}</b> · engine requested <b>{s.get('engine_req', 0):.0f}</b>"
+                                  f" · inverter <b>{s.get('inverter_c', 0.0):.0f} °C</b>")
+            self._freeze_pids = {0x02, 0x0D}
+        else:
+            self.counters.setText(f"state of charge <b>{s.get('soc', 0.0):.1f} %</b> · pack life (PID 5B) "
+                                  f"<b>{d.get('batt_life', 0.0):.0f} %</b> · battery <b>{s.get('batt_temp', 0.0):.0f} °C</b>")
+            self._freeze_pids = {0x02, 0x5B}
+        self._show_codes(d)
+        self._show_mode06({})
 
     def _refresh_tcm(self) -> None:
         d = self.ctl.runner.latest_tcm or {}
@@ -1090,7 +1196,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QTreeWidgetItem,
 )
 
-from ..faults.catalog import BY_KEY, FAULTS, GROUPS, SENSOR, SEVERITY, TOGGLE  # noqa: E402
+from ..faults.catalog import BY_KEY, FAULTS, GROUPS, SENSOR, SEVERITY, TOGGLE, applies  # noqa: E402
 from ..faults.manager import FaultSetting  # noqa: E402
 from ..sensors.faults import MODE_LABELS  # noqa: E402
 
@@ -1337,12 +1443,15 @@ class FaultsPanel(QWidget):
     def _filter(self) -> None:
         """Show only the faults the fitted engine has parts for (DESIGN §17.8)."""
         family = self.ctl.family
-        if family == self._fault_filter:
+        state = (family, self.ctl.plug_in)
+        if state == self._fault_filter:
             return
-        self._fault_filter = family
+        self._fault_filter = state
         for key, it in self._items.items():
             d = BY_KEY[key]
-            it.setHidden(bool(d.family) and d.family != family)
+            # conventional cars list the automatic's faults too (greyed while the manual is fitted)
+            gearbox = "ecvt" if family == "hybrid" else "automatic"
+            it.setHidden(not applies(d, family, gearbox, self.ctl.plug_in))
         for i in range(self.tree.topLevelItemCount()):
             g = self.tree.topLevelItem(i)
             g.setHidden(all(g.child(j).isHidden() for j in range(g.childCount())))

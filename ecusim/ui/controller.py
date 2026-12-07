@@ -230,7 +230,9 @@ class SimController:
 
         def apply(s: Simulator) -> None:
             d = s.driver
-            if s.tcm is None or pos not in "PRNDM":
+            if s.tcm is None and s.hcm is None:
+                return
+            if pos not in ("PRNDM" if s.tcm is not None else "PRNDB"):
                 return
             if d.selector == "P" and pos != "P" and d.brake < 0.05:
                 s.selector_refused_t = s.t
@@ -240,6 +242,28 @@ class SimController:
             d.selector = pos
 
         self.runner.submit(apply)
+
+    # ------------------------------------------------------------------ hybrid (DESIGN §18.8)
+    def set_ev_mode(self, on: bool) -> None:
+        self.runner.submit(lambda s: setattr(s.hcm, "ev_button", bool(on)) if s.hcm is not None else None)
+
+    def set_inspection(self, on: bool) -> None:
+        """Inspection mode: the hybrid's engine keeps running (emission tests, completing readiness)."""
+        self.runner.submit(lambda s: setattr(s.ecu, "inspection", bool(on)) if s.hcm is not None else None)
+
+    def set_plugged(self, on: bool) -> None:
+        self.runner.submit(lambda s: setattr(s.plant, "plug_connected", bool(on)) if s.hcm is not None else None)
+
+    def set_charger_kw(self, kw: float) -> None:
+        self.runner.submit(lambda s: setattr(s.plant, "charger_kw", float(kw)) if s.hcm is not None else None)
+
+    def set_charge_target(self, pct: float) -> None:
+        self.runner.submit(lambda s: setattr(s.bms, "charge_target", pct / 100.0) if s.bms is not None else None)
+
+    @property
+    def plug_in(self) -> bool:
+        h = getattr(self.current_sim.plant, "hybrid", None)
+        return bool(h is not None and h.plug_in)
 
     def tip(self, step: int) -> None:
         """+ / - : one gear up or down in manual mode; from D it switches to M."""
@@ -383,6 +407,16 @@ class SimController:
             old.tcm.power_down()
             if new.tcm is not None:
                 new.tcm.dtc.load(old.tcm.dtc.export())
+        if old.hcm is not None and new.hcm is not None:
+            # the same battery, still as charged; the modules keep their learning and codes
+            new.plant.battery.soc = old.plant.battery.soc
+            new.plant.battery.age = old.plant.battery.age
+            new.bms.soc, new.bms.soh = old.bms.soc, old.bms.soh
+            new.hcm.ev_km_since_engine = old.hcm.ev_km_since_engine
+            new.hcm.dtc.load(old.hcm.dtc.export())
+            new.bms.dtc.load(old.bms.dtc.export())
+            new.plant.plug_connected = old.plant.plug_connected
+            new.plant.charger_kw = old.plant.charger_kw
         if hasattr(old.plant.exhaust, "soot_g") and hasattr(new.plant.exhaust, "soot_g"):
             new.plant.exhaust.soot_g = old.plant.exhaust.soot_g  # the same filter, still as full
             new.plant.exhaust.ash_g = old.plant.exhaust.ash_g

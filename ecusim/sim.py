@@ -418,6 +418,15 @@ class Simulator:
             "dcdc_a": p.elec.alt_a if h.ready else 0.0,
             "charge_depleting": float(h.charge_depleting),
             "ev_button": float(h.ev_button),
+            "hyb_selector": float("PRNDB".index(self.driver.selector)) if self.driver.selector in "PRNDB" else 0.0,
+            "selector_refused": float(self.t - self.selector_refused_t < 1.5),
+            "ready_refused": {"": 0.0, "brake": 1.0, "plugged": 2.0, "hybrid": 3.0}.get(h.refused, 0.0),
+            "hybrid_fault": float(bool(h.dtc.pending or h.dtc.confirmed or b.dtc.pending or b.dtc.confirmed)),
+            "plugged": float(p.plug_state() != "none"),
+            "charging": float(p.charge_w > 0.0),
+            "charge_kw": p.charge_w / 1000.0,
+            "inspection": float(self.ecu.inspection),
+            "ev_km": h.ev_km_since_engine,
         }
 
     SELECTORS = "PRNDM"

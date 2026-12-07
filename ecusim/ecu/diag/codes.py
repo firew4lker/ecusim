@@ -21,6 +21,8 @@ DESCRIPTIONS: dict[str, str] = {
     "P0A9E": "Hybrid battery temperature sensor circuit high",
     "P0AA6": "Hybrid battery voltage system isolation fault",
     "P0ABF": "Hybrid battery current sensor circuit",
+    "P0CF4": "Battery charger control pilot signal implausible",
+    "P0D27": "Battery charger A input voltage too low",
     # Diesel (DESIGN §17.7)
     "P0001": "Fuel volume regulator (inlet metering valve) control circuit",
     "P0045": "Turbocharger boost control (VGT actuator) circuit",

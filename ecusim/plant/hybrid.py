@@ -224,8 +224,10 @@ class HybridPlant(Plant):
 
     def plug_state(self) -> str:
         """The pilot signal as the charger sees it (IEC 61851 / J1772 states, simplified)."""
-        if not (self.hybrid.plug_in and self.plug_connected) or self.pilot_fault:
+        if not (self.hybrid.plug_in and self.plug_connected):
             return "none"
+        if self.pilot_fault:
+            return "no_pilot"  # the plug is in (proximity contact) but the charge point's pilot is missing
         return "charging" if self.charge_w > 0.0 else "connected"
 
     def soak(self, temp_c: float) -> None:

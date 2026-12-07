@@ -412,3 +412,34 @@ def test_diesel_in_the_ui(app, win):
     assert win.diag.regen.isVisibleTo(win)
     ctl.set_key("off")
     pump(app, 0.3)
+
+
+def test_hybrid_in_the_ui(app, win):
+    ctl, vinfo = win.ctl, win.vinfo
+    vinfo.engine.setCurrentIndex(vinfo.engine.findData("2.0p"))
+    vinfo._fit_engine()
+    assert wait_for(app, lambda: ctl.engine == "2.0p", 2.0)
+    pump(app, 0.4)
+    assert "plug-in hybrid" in win.windowTitle() and ctl.gearbox == "ecvt"
+    assert win.cluster.lamps["READY"].isVisibleTo(win) and win.driver.selector.buttons["B"].isVisibleTo(win)
+    assert not win.driver.clutch.isVisibleTo(win) and win.driver.ev.isVisibleTo(win)
+    ctl.set_driver(brake=0.5)
+    ctl.set_key("on")
+    pump(app, 0.3)
+    ctl.set_key("start")
+    assert wait_for(app, lambda: ctl.latest.get("ready") == 1.0, 2.0)
+    ctl.set_key("on")
+    pump(app, 0.4)
+    assert win.cluster.lamps["CHECK"].state == 0  # READY ends the bulb check although the engine is stopped
+    win.tabs.setCurrentWidget(win.diag)
+    pump(app, 0.4)
+    assert win.diag.inspection.isVisibleTo(win) and win.diag.module.model().item(3).isEnabled()  # BMS
+    win.tabs.setCurrentWidget(win.env)
+    pump(app, 0.4)
+    assert win.env.plug_widget.isVisibleTo(win)
+    win.tabs.setCurrentWidget(win.faults)
+    pump(app, 0.4)
+    assert not win.faults._items["hv_isolation"].isHidden() and win.faults._items["alternator"].isHidden()
+    assert not win.faults._items["coil"].isHidden()  # the hybrid's engine is the petrol engine
+    ctl.set_key("off")
+    pump(app, 0.3)

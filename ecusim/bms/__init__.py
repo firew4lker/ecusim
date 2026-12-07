@@ -73,6 +73,8 @@ class BMS:
             "hot": _Debounce("P0A7E", 10.0, 30.0),
             "fan": _Debounce("P0A81", 5.0),
             "current": _Debounce("P0ABF", 2.0),
+            "pilot": _Debounce("P0CF4", 5.0),  # plug-in: control pilot signal implausible
+            "charger": _Debounce("P0D27", 10.0),  # plug-in: battery charger A input voltage too low
         }
 
     def _capture(self) -> dict:
@@ -94,6 +96,11 @@ class BMS:
         if key not in ("on", KEY_START):
             if plugged and not self.fault_shutdown:
                 self._charge(dt, r, charger_kw)
+                k = self._checks
+                k["pilot"].update(dt, r.plug_state == "no_pilot", self.dtc.report)
+                # charging asked for, contactors closed, but no current flows in: the charger delivers nothing
+                k["charger"].update(dt, self.charge_w > 500.0 and r.batt_a > -0.5, self.dtc.report,
+                                    testable=self.contactors)
                 return
             self.charge_w = 0.0
             self.power_down()
@@ -188,7 +195,7 @@ class BMS:
         temps = [t for t, v in zip(r.batt_temp_c, r.batt_temp_v) if 0.1 < v < 4.9] or [45.0]
         self.temp_c = max(temps)
         full = self.soc >= self.charge_target
-        self.charging = not full
+        self.charging = not full and r.plug_state in ("connected", "charging")
         if self.charging:
             if not self.contactors:
                 self._pre_t += dt

@@ -34,6 +34,9 @@ using the same strategies a real one uses. That makes it a safe, repeatable trai
    - [K. Diesel: cold start and glow plugs](#k-diesel-cold-start-and-glow-plugs)
    - [L. Diesel: turbo, boost and EGR](#l-diesel-turbo-boost-and-egr)
    - [M. Diesel: the particulate filter and its regeneration](#m-diesel-the-particulate-filter-and-its-regeneration)
+   - [N. Hybrid: READY, the engine that starts by itself, and regeneration](#n-hybrid-ready-the-engine-that-starts-by-itself-and-regeneration)
+   - [O. Hybrid: high-voltage faults and the battery](#o-hybrid-high-voltage-faults-and-the-battery)
+   - [P. Plug-in hybrid: charging, electric range and readiness](#p-plug-in-hybrid-charging-electric-range-and-readiness)
 7. [Tips for the classroom](#7-tips-for-the-classroom)
 8. [Troubleshooting](#8-troubleshooting)
 9. [Reference](#9-reference)
@@ -148,7 +151,21 @@ CVN and the engine code in the VIN change, PID 63 reports the new reference torq
 learned fuel trims and readiness start again from scratch. Drive a cycle to complete the monitors. The TCM keeps
 its codes.
 
-**The diesel.** A third choice under *Vehicle info → Engine*: a **1.6 L common-rail turbo diesel** (115 hp,
+**The hybrids.** Two more choices under *Vehicle info → Engine*: a **2.0 L hybrid** and a **2.0 L plug-in hybrid**,
+both with a **power-split eCVT**: a planetary gear and two motor-generators instead of a gearbox (the design most
+hybrids on the road use). The 2.0 engine runs in an efficiency (Atkinson-cycle) tune and has no starter: MG1 spins
+it up. To drive: press the brake and turn the key to START (or press **K**): the cluster shows **READY**, usually
+with the engine stopped. Select **D** (with the brake) and drive; the car pulls away electrically and the engine
+starts and stops by itself depending on the power you ask for, the speed and the battery. Lifting off and braking
+recover energy into the battery (regeneration); **B** recovers more when you lift off. **EV mode** keeps it
+electric while the battery and the speed allow. The plug-in has a 14 kWh battery (about 60-80 km electric, up to
+135 km/h) and charges from the mains: *Environment → Charging*, **Plugged in** with the car switched off (3.3 or
+6.6 kW); it will not drive while plugged in. A scan tool finds three modules: the engine ECM, the **hybrid
+control module (HCM)** and the **battery module (BMS)**, each with its own codes (scenarios
+[N](#n-hybrid-ready-the-engine-that-starts-by-itself-and-regeneration) to
+[P](#p-plug-in-hybrid-charging-electric-range-and-readiness)).
+
+**The diesel.** A further choice under *Vehicle info → Engine*: a **1.6 L common-rail turbo diesel** (115 hp,
 270 Nm from 1,750 rpm) of around 2014, Euro 5: variable-geometry turbo, EGR, glow plugs, oxidation catalyst and
 particulate filter (DPF). It drives like a diesel: idle 800 rpm, a governor from 4,500 rpm, strong low-speed pull
 once the turbo spools. Before starting a cold diesel, switch the ignition on and **wait for the glow-plug lamp
@@ -820,6 +837,80 @@ speeds*, *Converter*, *Gear (automatic)*, *Transmission fluid*.
 3. Injected quantity (*q_mg*) held down to the smoke-limit quantity (*q_smoke*) instead of the driver's demand;
    lambda near 1.2-1.3.
 
+### N. Hybrid: READY, the engine that starts by itself, and regeneration
+
+**Goal:** understand what the power split does and when the engine runs.
+
+**Set-up:** *Vehicle info → Engine: 2.0 L hybrid* (ignition off). Charts: *Power split (hybrid)*, *Battery
+(hybrid)*, *Regeneration (hybrid)*.
+
+**Steps:**
+1. Brake and START: READY, silent. Select D, release the brake: the car creeps on MG2 alone.
+2. Pull away gently to 40 km/h: still electric (*hcm_mode* 2 = EV; MG1 turns backwards, the engine stands still).
+3. Press harder: the engine starts in about a third of a second (MG1 spins it up) and settles on its efficiency
+   line; the engine speed no longer follows the road speed, MG1's speed makes up the difference.
+4. Hold a steady 60 km/h: the engine runs a while to charge, then stops; the battery's state of charge swings
+   gently around 55 %.
+5. Brake from 80 km/h: the battery takes the energy (negative battery power), the friction share of braking stays
+   low until the last few km/h.
+
+**Questions:**
+1. Why does MG1 turn backwards when the car drives electrically?
+2. Why can the engine run at 1,500 rpm at 100 km/h and at 4,500 rpm at 50 km/h?
+3. Why do the friction brakes take over at the very end of a stop?
+
+**Answers (for the teacher):**
+1. The engine (the carrier) stands still, the ring turns with the wheels, so the sun (MG1) must turn the other way.
+2. The planetary gear has no fixed ratio: MG1's speed sets it. The HCM picks the engine speed for the power needed.
+3. Below a few km/h MG2 can no longer brake usefully (little energy, and it cannot hold a stopped car).
+
+### O. Hybrid: high-voltage faults and the battery
+
+**Goal:** see how the HV safety systems react, and diagnose the battery from its own module.
+
+**Set-up:** hybrid. *Diagnostics → module: BMS (hybrid battery)* and *HCM (hybrid control)*.
+
+**Steps:**
+1. Faults → **HV insulation fault** (40 kΩ). Try to get READY: refused, "CHECK HYBRID SYSTEM". The BMS stores
+   **P0AA6** and keeps the contactors open: a leak to the body is a shock hazard.
+2. Clear it. Faults → **HV interlock (HVIL) open**: same reaction, **P0A0A** (a connector or cover is open).
+3. Faults → **Battery module drifting**, module 2, 15 %. Drive a few minutes: **P0A80** (replace hybrid battery
+   pack): the module voltages in the BMS differ too much.
+4. Faults → **Battery pack worn** (80 %): accelerate and brake hard a few times: the state of health falls (PID
+   5B), the power limits shrink, **P0A7F**.
+5. Faults → **Fuel pump failed** on the hybrid: MG1 spins the engine but it never runs: **P0A0F** (engine failed
+   to start) in the HCM; the car limps on electricity.
+
+**Questions:**
+1. Why does a hybrid refuse READY with an insulation fault, rather than just setting a code?
+2. Which module do you ask for the battery's codes, and why might a generic tool miss them?
+3. What does P0A0F tell you, and where do you look next?
+
+**Answers (for the teacher):**
+1. A path from the HV system to the body could put several hundred volts on the car's metal; the contactors stay
+   open until it is repaired.
+2. The BMS (battery module): it answers as its own module; a tool that only reads the engine ECM sees none of it.
+3. The engine turned (MG1 spun it) but did not run: a fuel, spark or compression problem: diagnose the engine as
+   on any petrol car (the ECM's own codes and data help).
+
+### P. Plug-in hybrid: charging, electric range and readiness
+
+**Goal:** charging, charge-depleting and charge-sustaining driving, and why plug-ins struggle with readiness.
+
+**Set-up:** *Vehicle info → Engine: 2.0 L plug-in hybrid*. Charts: *Battery (hybrid)*, *Charging (plug-in)*.
+
+**Steps:**
+1. Drive normally at up to 100 km/h: the engine does not start (charge-depleting) unless you floor it.
+2. Read the readiness (Monitors tab): almost nothing completes, because the engine never ran. Switch on
+   *Diagnostics → Inspection mode* and drive: the engine keeps running and the monitors can complete.
+3. Drive until the battery is down to about 18 %: the car switches to charge-sustaining and behaves like the
+   regular hybrid.
+4. Stop, switch off, *Environment → Plugged in*: the cluster shows CHARGING; at 3.3 kW the battery takes about
+   four hours from 20 % to full (*Time acceleration* helps). Try to drive away while plugged in: refused.
+5. Faults → **On-board charger failed**: plugged in but no current flows: **P0D27**.
+
+---
+
 ### M. Diesel: the particulate filter and its regeneration
 
 **Goal:** understand soot loading, active regeneration and the DPF codes.
@@ -935,6 +1026,20 @@ oxidation catalyst (P0420), DPF (P2002, P2453-P2455, P2459, P2463), exhaust temp
 P2032/P2033, P242C/P242D), fuel and charge-air temperature (P0182/P0183, P0097/P0098), cylinder balance
 (P0263, P0266, P0269, P0272), plus the shared ones (MAF, coolant, intake air, pedal, crank, cam, O2 sensor, VSS,
 voltage, thermostat, misfire at idle).
+
+**The hybrids' generic OBD:** three modules. The engine ECM reports fuel type 17 (hybrid gasoline) and the petrol
+engine's PIDs; the hybrid control module (11-bit 7E2/7EA) answers its monitor status, vehicle speed, codes and
+identity; the battery module (7E3/7EB) answers PID 5B (hybrid battery pack remaining life) and its codes. PID 9A
+(hybrid/EV system data) and the plug-ins' Mode 09 consumption records are not simulated: their exact layouts could
+not be checked. **Hybrid codes:** P0AA6 (insulation), P0A0A (HV interlock), P0A0F (engine failed to start), P0A3F
+/ P0A4B (MG2 / MG1 position sensors), P0A78 (inverter), P0A93 (inverter cooling), P0A94 (DC/DC converter),
+P0A80 (replace pack: modules differ), P0A7F (pack deterioration), P0A7E (pack over temperature), P0A81 (cooling
+fan), P0A9C-P0A9E (battery temperature sensors), P0ABF (current sensor), and for the plug-in P0D27 (charger) and
+P0CF4 (pilot signal).
+
+**Hybrid data:** 2.0 L Atkinson-cycle engine (about 175 Nm), MG1 40 kW, MG2 70 kW, 1.4 kWh battery, 1,420 kg,
+0-100 km/h about 9.5 s. Plug-in: MG1 50 kW, MG2 120 kW, 14 kWh battery, 1,600 kg, 0-100 km/h about 8 s,
+charging 3.3 or 6.6 kW.
 
 **Diesel engine data:** 1,598 cc, compression 16:1, 4 cylinders, 16 valves, common rail 250-1,800 bar,
 variable-geometry turbo up to about 2.4 bar absolute, 85 kW at 3,750 rpm, about 260 Nm at 2,000-2,500 rpm,

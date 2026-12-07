@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
 from ..sensors.faults import SensorFault
-from .catalog import BY_KEY, SENSOR, SEVERITY, TOGGLE
+from .catalog import BY_KEY, SENSOR, SEVERITY, TOGGLE, applies
 
 if TYPE_CHECKING:
     from ..sim import Simulator
@@ -75,8 +75,9 @@ class FaultManager:
             if s.intermittent and (t % max(s.period_s, 0.1)) / max(s.period_s, 0.1) >= s.duty:
                 continue
             d = BY_KEY[s.key]
-            if d.family and d.family != family:
-                continue  # the other engine's part: nothing to break on this car
+            if not applies(d, family, getattr(sim, "gearbox", "manual"),
+                           bool(getattr(getattr(sim.plant, "hybrid", None), "plug_in", False))):
+                continue  # a part this car does not have: nothing to break
             if d.kind == SENSOR:
                 unit_scale = d.amounts.get(s.mode, ("", 0, 0, 0, 1.0))
                 amount = unit_scale[3] if s.amount is None else s.amount

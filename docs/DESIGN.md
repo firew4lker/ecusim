@@ -1467,3 +1467,37 @@ turns but does not start; plug-in: charging, electric range in cold weather, and
 - OBD: the three modules answer functional requests; hybrid PIDs decode in python-OBD; codes come from the right
   module and light the MIL through the ECM.
 - Fault sweep on both variants: every hybrid fault sets its codes; the petrol and diesel sweeps unchanged.
+
+### 18.13 As built (M11)
+**Code:** `calib/hybrid.py` (power split, motors, battery), `plant/hybrid.py` (eCVT driveline with the engine held
+at rest by its friction or the one-way clutch, motor-generators with speed-dependent limits and temperatures, a
+lithium-ion pack in four modules with resistance by temperature and age, DC-DC converter, charger),
+`sensors/hybrid.py`, `hcm/` and `bms/` (control modules with their own codes and OBD views). The petrol plant's
+step is split into stages the hybrid overrides; the conventional cars run bit-identically. The ECM gains a hybrid
+mode: engine start/stop and torque from the HCM, starting by MG1 in about 0.35 s, catalyst heating in the HCM's
+warm-up.
+
+**Control notes:** wheel torque from the pedal (creep, coasting and braking regeneration blended with the friction
+brakes); engine on/off by power demand with hysteresis, EV speed limit, state of charge, kickdown and inspection
+mode; engine speed on an efficiency line, bounded so MG1 stays inside its speed and power range; engine torque
+ramped in after a start and cut back if the engine runs ahead of its target; MG2 within the battery's limits, the
+measured pack power trimming the allowance. Plug-in: charge-depleting down to 18 %, then charge-sustaining; MG1
+adds drive with the engine held; maintenance runs after 500 km electric-only; AC charging with the car off,
+tapering near full, a drive-away interlock while plugged in.
+
+**OBD as checked (Wikipedia's J1979 tables; the standard itself is not public):** PID 5B (1 byte, 100/255·A %)
+is implemented on the BMS; PID 51 fuel type 17 = hybrid gasoline. PID 9A (6 bytes) and the plug-in Mode 09
+consumption records are left out: no source gave their layouts. Code meanings checked against public code
+references and manufacturer bulletins (P0AA6, P0A80, P0A7F, P0A0F, P0A0A, P0A81, P0A9C, P0ABF, P0D27, P0CF4); the
+motor, inverter and DC-DC codes (P0A3F, P0A4B, P0A78, P0A93, P0A94) follow common manufacturer usage.
+
+**Measured:** 0-100 km/h 9.4 s (hybrid) / 8.0 s (plug-in) with the battery within its limits; electric
+pull-away to about 40 km/h at light throttle; a cold 9-minute drive runs the engine about half the time and
+completes few monitors (the plug-in, driving electrically, none: inspection mode completes them); plug-in electric
+range about 80 km on a gentle mixed cycle; charging 20 % to full in about 4 h at 3.3 kW.
+
+**Fault sweep** (`tools/fault_sweep.py --engine 2.0h` / `2.0p`): every hybrid fault sets its code (the charger
+and pilot faults with the plug-in parked and plugged in). The engine's own faults run in inspection mode, as a
+technician would test them; driven normally the engine runs too little (the plug-in: not at all) for most of its
+monitors to finish. A dead fuel pump or a stuck MAF then shows as P0A0F (the engine turns but will not run) with
+electric limp.
