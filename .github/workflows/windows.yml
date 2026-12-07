@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the Windows binary with packaging/build_windows.ps1 (which ends with a smoke test of the .exe).
+#  - Run by hand (Actions → Windows build → Run workflow): the .exe is kept as a workflow artifact.
+#  - On a published release: the .exe is also attached to the release and added to its SHA256SUMS.
+name: Windows build
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+
+      - name: Build and smoke-test
+        shell: pwsh
+        run: packaging\build_windows.ps1
+
+      - name: Name the binary
+        id: name
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pyproject.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $file = "ECU_Simulator-$version-windows-x64.exe"
+          Copy-Item dist\ecusim.exe "dist\$file"
+          "file=$file" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.file }}
+          path: dist/${{ steps.name.outputs.file }}
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          FILE: ${{ steps.name.outputs.file }}
+        run: |
+          cd dist
+          gh release upload "$TAG" "$FILE" --clobber
+          if gh release download "$TAG" --pattern SHA256SUMS --clobber; then
+            grep -v " $FILE\$" SHA256SUMS > SHA256SUMS.new || true
+          else
+            : > SHA256SUMS.new
+          fi
+          sha256sum "$FILE" >> SHA256SUMS.new
+          mv SHA256SUMS.new SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber
