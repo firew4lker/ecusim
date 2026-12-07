@@ -4,7 +4,7 @@
 #          ./build.sh -si        (also installs dependencies and the package)
 
 pkgname=ecusim
-pkgver=0.2.1
+pkgver=0.2.2
 pkgrel=1
 pkgdesc="Engine control unit simulator: 1.6 L petrol engine and 6-speed car, generic OBD-II over CAN, fault injection"
 arch=('any')
