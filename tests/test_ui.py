@@ -431,6 +431,17 @@ def test_hybrid_in_the_ui(app, win):
     ctl.set_key("on")
     pump(app, 0.4)
     assert win.cluster.lamps["CHECK"].state == 0  # READY ends the bulb check although the engine is stopped
+    cl = win.cluster
+    assert cl.power.isVisibleTo(win) and not cl.tach.isVisibleTo(win) and cl.battery.isVisibleTo(win)
+    assert cl.battery.soc > 50.0 and cl.power.ready
+    ctl.set_selector("D")
+    ctl.set_driver(brake=0.0, pedal=0.5)
+    assert wait_for(app, lambda: cl.battery.flow() == "discharge" and cl.power.pct > 0.0, 5.0)
+    assert wait_for(app, lambda: ctl.latest.get("kmh", 0.0) > 40.0, 10.0)
+    ctl.set_driver(pedal=0.0, brake=0.3)
+    assert wait_for(app, lambda: cl.battery.flow() == "charge" and cl.power.pct < 0.0, 3.0)  # regeneration
+    ctl.set_driver(brake=0.6)
+    ctl.set_selector("P")
     win.tabs.setCurrentWidget(win.diag)
     pump(app, 0.4)
     assert win.diag.inspection.isVisibleTo(win) and win.diag.module.model().item(3).isEnabled()  # BMS

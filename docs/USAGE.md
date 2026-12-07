@@ -157,7 +157,12 @@ hybrids on the road use). The 2.0 engine runs in an efficiency (Atkinson-cycle) 
 it up. To drive: press the brake and turn the key to START (or press **K**): the cluster shows **READY**, usually
 with the engine stopped. Select **D** (with the brake) and drive; the car pulls away electrically and the engine
 starts and stops by itself depending on the power you ask for, the speed and the battery. Lifting off and braking
-recover energy into the battery (regeneration); **B** recovers more when you lift off. **EV mode** keeps it
+recover energy into the battery (regeneration); **B** recovers more when you lift off. On the hybrids the
+cluster has a **power meter** in place of the rev counter: the needle drops into **CHARGE** while you regenerate, sits
+in **ECO** for gentle driving and moves into **POWER** under hard acceleration; its centre shows the engine's speed or
+ENGINE OFF. Beside the fuel gauge, the **HV battery gauge** shows the state of charge and an arrow for the energy
+flow: blue *CHARGING* into the battery (braking, lifting off, the engine charging, the charger), amber *ASSIST* out
+of it to the motors. **EV mode** keeps it
 electric while the battery and the speed allow. The plug-in has a 14 kWh battery (about 60-80 km electric, up to
 135 km/h) and charges from the mains: *Environment → Charging*, **Plugged in** with the car switched off (3.3 or
 6.6 kW); it will not drive while plugged in. A scan tool finds three modules: the engine ECM, the **hybrid

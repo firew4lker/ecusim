@@ -1422,9 +1422,10 @@ start (no fuel or spark: P0A0F after MG1 spins it), and, for the plug-in, a char
 and a faulty pilot signal. All the petrol engine's faults stay available on the hybrid's engine.
 
 ### 18.8 User interface
-- **Cluster:** READY lamp, EV indicator, a hybrid power meter (charge / eco / power) beside the tachometer, the
-  battery's state of charge, a plug symbol while charging; messages ("PRESS BRAKE AND POWER", "EV MODE
-  UNAVAILABLE", "CHECK HYBRID SYSTEM").
+- **Cluster:** READY lamp, EV indicator, a hybrid power meter (charge / eco / power) in place of the tachometer
+  (power at the wheels: driving in % of the system's power, regeneration in % of MG2's; the engine's speed or
+  ENGINE OFF in its centre), an HV battery gauge (state of charge, an arrow for charging or assist); messages
+  ("PRESS BRAKE TO START", "UNPLUG TO DRIVE", "CHECK HYBRID SYSTEM", "CHARGING xx %").
 - **Driver panel:** power button (key on / READY), selector P R N D B, EV mode button.
 - **Environment (plug-in):** plug in / unplug, charger power (3.3 / 6.6 kW), "charge to" target.
 - **Diagnostics:** module selector ECM / HCM / BMS (like ECM / TCM), inspection mode.

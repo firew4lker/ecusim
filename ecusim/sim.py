@@ -398,6 +398,9 @@ class Simulator:
             "wheel_nm": h.wheel_nm,
             "regen_nm": h.regen_nm,
             "power_kw": h.p_wheel / 1000.0,
+            # the cluster's power meter: driving power in % of the system's, regeneration in % of MG2's
+            "power_pct": 100.0 * (h.p_wheel / (h.cal.system_kw * 1000.0) if h.p_wheel >= 0.0
+                                  else h.p_wheel / (p.hybrid.mg2_power_kw * 1000.0)),
             "mg1_rpm": p.mg1.rpm,
             "mg2_rpm": p.mg2.rpm,
             "mg1_nm": p.mg1.torque,

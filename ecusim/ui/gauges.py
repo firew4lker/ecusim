@@ -210,6 +210,177 @@ class ArcGauge(QWidget):
         p.end()
 
 
+class PowerMeter(QWidget):
+    """The hybrid's power meter, in place of the tachometer: CHARGE (regeneration), ECO and POWER zones, with the
+    engine's speed (or ENGINE OFF) and the power at the wheels in the centre."""
+
+    START = 225.0
+    SPAN = 270.0
+    ZERO = 0.22  # the needle's rest position: the CHARGE zone is the part of the arc below it
+    ECO_TO = 0.60  # driving power (fraction of the system's) up to which the ECO zone runs
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.pct = 0.0  # -100 (full regeneration) .. +100 (full power)
+        self._shown = 0.0
+        self.rpm = 0.0
+        self.kw = 0.0
+        self.ready = False
+        self.setMinimumSize(150, 150)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_values(self, pct: float, kw: float, rpm: float, ready: bool) -> None:
+        self.pct = min(max(pct, -100.0), 100.0)
+        self.kw, self.rpm, self.ready = kw, rpm, ready
+
+    def tick(self) -> None:
+        self._shown += (self.pct - self._shown) * 0.25
+        self.update()
+
+    def _angle(self, pct: float) -> float:
+        f = self.ZERO + (pct / 100.0) * (self.ZERO if pct < 0.0 else 1.0 - self.ZERO)
+        return self.START - self.SPAN * f
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        cx, cy = w / 2.0, h / 2.0
+        r = min(w, h) / 2.0 - 4
+        grad = QRadialGradient(cx, cy, r)
+        grad.setColorAt(0.0, QColor(34, 38, 46))
+        grad.setColorAt(1.0, FACE)
+        p.setPen(QPen(QColor(70, 76, 88), 2))
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(QPointF(cx, cy), r, r)
+
+        eco_pct = 100.0 * (self.ECO_TO - self.ZERO) / (1.0 - self.ZERO)
+        zones = ((-100.0, 0.0, BLUE, "CHARGE"), (0.0, eco_pct, GREEN, "ECO"), (eco_pct, 100.0, AMBER, "POWER"))
+        rr = r * 0.84
+        arc = QRectF(cx - rr, cy - rr, 2 * rr, 2 * rr)
+        label = QFont(self.font())
+        label.setPixelSize(max(9, int(r * 0.11)))
+        label.setBold(True)
+        p.setFont(label)
+        for lo, hi, color, name in zones:
+            a0, a1 = self._angle(lo), self._angle(hi)
+            p.setPen(QPen(color, max(4.0, r * 0.09), Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawArc(arc, int(a1 * 16), int((a0 - a1) * 16))
+            c = _pt(cx, cy, r * 0.60, (a0 + a1) / 2.0)
+            p.setPen(color)
+            p.drawText(QRectF(c.x() - r * 0.35, c.y() - r * 0.08, r * 0.7, r * 0.16), Qt.AlignmentFlag.AlignCenter,
+                       name)
+        for pct in (-100.0, 0.0, eco_pct, 100.0):
+            a = self._angle(pct)
+            p.setPen(QPen(TICK, max(2.0, r * 0.025)))
+            p.drawLine(_pt(cx, cy, r * 0.94, a), _pt(cx, cy, r * 0.74, a))
+
+        small = QFont(self.font())
+        small.setPixelSize(max(8, int(r * 0.09)))
+        p.setFont(small)
+        p.setPen(DIM)
+        p.drawText(QRectF(cx - r * 0.5, cy - r * 0.30, r, r * 0.16), Qt.AlignmentFlag.AlignCenter, "HYBRID")
+        if self.ready:
+            big = QFont(self.font())
+            big.setPixelSize(max(10, int(r * 0.15)))
+            big.setBold(True)
+            p.setFont(big)
+            engine_on = self.rpm > 300.0  # not while it spins up or down
+            p.setPen(TICK if engine_on else GREEN)
+            p.drawText(QRectF(cx - r * 0.6, cy + r * 0.28, r * 1.2, r * 0.2), Qt.AlignmentFlag.AlignCenter,
+                       f"{self.rpm:.0f} rpm" if engine_on else "ENGINE OFF")
+            p.setFont(small)
+            p.setPen(BLUE if self.kw < -0.5 else DIM)
+            p.drawText(QRectF(cx - r * 0.5, cy + r * 0.50, r, r * 0.14), Qt.AlignmentFlag.AlignCenter,
+                       f"{self.kw:+.0f} kW")
+
+        a = self._angle(self._shown)
+        path = QPainterPath(_pt(cx, cy, r * 0.88, a))
+        path.lineTo(_pt(cx, cy, r * 0.035, a + 90))
+        path.lineTo(_pt(cx, cy, r * 0.15, a + 180))
+        path.lineTo(_pt(cx, cy, r * 0.035, a - 90))
+        path.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(NEEDLE)
+        p.drawPath(path)
+        p.setBrush(QColor(60, 64, 72))
+        p.drawEllipse(QPointF(cx, cy), r * 0.07, r * 0.07)
+        p.end()
+
+
+class BatteryGauge(QWidget):
+    """The hybrid battery's state of charge as a segmented bar, with an arrow for the energy flow: into the battery
+    (regeneration, the engine charging, the charger) or out of it (the motors)."""
+
+    SEGMENTS = 8
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.soc = 0.0
+        self.kw = 0.0
+        self.powered = False
+        self.setMinimumSize(110, 80)
+
+    def set_values(self, soc_pct: float, kw: float, powered: bool) -> None:
+        self.soc, self.kw, self.powered = soc_pct, kw, powered
+
+    def tick(self) -> None:
+        self.update()
+
+    def flow(self) -> str:
+        if not self.powered or abs(self.kw) < 0.5:
+            return ""
+        return "charge" if self.kw < 0.0 else "discharge"
+
+    def paintEvent(self, _ev) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        bh = min(h * 0.22, 22.0)
+        bw = min(w - 2.0 * bh - 8.0, 150.0)
+        x0, y0 = (w - bw) / 2.0 + bh * 0.5, h * 0.30
+        p.setPen(QPen(TICK, 1.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(x0, y0, bw, bh), 3, 3)
+        p.setBrush(TICK)
+        p.drawRect(QRectF(x0 + bw, y0 + bh * 0.3, 4, bh * 0.4))  # the terminal
+        lit = round(self.soc / 100.0 * self.SEGMENTS) if self.powered else 0
+        gap = 2.0
+        seg_w = (bw - gap * (self.SEGMENTS + 1)) / self.SEGMENTS
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in range(self.SEGMENTS):
+            p.setBrush((AMBER if lit <= 2 else GREEN) if i < lit else OFF)
+            p.drawRect(QRectF(x0 + gap + i * (seg_w + gap), y0 + gap, seg_w, bh - 2 * gap))
+
+        font = QFont(self.font())
+        font.setPixelSize(max(9, int(bh * 0.5)))
+        font.setBold(True)
+        p.setFont(font)
+        flow = self.flow()
+        if flow:
+            # arrow beside the battery: pointing in while charging, out while the motors draw from it
+            ax, ay, s = x0 - 4.0, y0 + bh / 2.0, bh * 0.5
+            tip, back = (ax, ax - 2 * s) if flow == "charge" else (ax - 2 * s, ax)
+            path = QPainterPath(QPointF(tip, ay))
+            path.lineTo(QPointF(back, ay - s))
+            path.lineTo(QPointF(back, ay + s))
+            path.closeSubpath()
+            p.setBrush(BLUE if flow == "charge" else AMBER)
+            p.drawPath(path)
+        title = {"charge": "CHARGING", "discharge": "ASSIST"}.get(flow, "HV BATT")
+        p.setPen({"charge": BLUE, "discharge": AMBER}.get(flow, DIM))
+        small = QFont(self.font())
+        small.setPixelSize(max(9, int(h * 0.13)))
+        p.setFont(small)
+        p.drawText(QRectF(0, y0 + bh + 4, w, h - y0 - bh - 4), Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                   title)
+        if self.powered:
+            p.setPen(TICK)
+            p.drawText(QRectF(0, 2, w, y0 - 4), Qt.AlignmentFlag.AlignCenter, f"{self.soc:.0f} %")
+        p.end()
+
+
 class Lamp(QWidget):
     def __init__(self, text: str, color: QColor, parent: QWidget | None = None):
         super().__init__(parent)
@@ -337,6 +508,8 @@ class Cluster(QWidget):
         self.speedo = DialGauge(0, 240, 20, 4, 1, "km/h", "km/h", label_every=2)
         self.temp = ArcGauge("C", "H", "TEMP")
         self.fuel = ArcGauge("E", "F", "FUEL", warn_high=False)
+        self.power = PowerMeter()
+        self.battery = BatteryGauge()
         self.info = InfoDisplay()
         self.lamps = {name: Lamp(name, color) for name, color in self.LAMPS}
 
@@ -344,6 +517,7 @@ class Cluster(QWidget):
         centre.addWidget(self.info, 3)
         small = QHBoxLayout()
         small.addWidget(self.temp)
+        small.addWidget(self.battery)
         small.addWidget(self.fuel)
         centre.addLayout(small, 2)
         lamp_row = QHBoxLayout()
@@ -353,6 +527,7 @@ class Cluster(QWidget):
 
         top = QHBoxLayout()
         top.addWidget(self.tach, 4)
+        top.addWidget(self.power, 4)
         top.addLayout(centre, 2)
         top.addWidget(self.speedo, 4)
         outer = QVBoxLayout(self)
@@ -368,7 +543,10 @@ class Cluster(QWidget):
             self.lamps[name].setVisible(diesel)
 
     def set_hybrid(self, hybrid: bool) -> None:
-        """READY and EV lamps only on the hybrid's cluster."""
+        """READY and EV lamps, the power meter (in place of the tachometer) and the battery gauge: hybrid only."""
+        self.tach.setVisible(not hybrid)
+        self.power.setVisible(hybrid)
+        self.battery.setVisible(hybrid)
         for name in self.HYBRID_LAMPS:
             self.lamps[name].setVisible(hybrid)
 
@@ -378,6 +556,10 @@ class Cluster(QWidget):
         self.speedo.set_value(abs(s["kmh"]) if powered else 0.0)
         self.temp.set_fraction(coolant_fraction(s["ect_c"]) if powered else 0.0)
         self.fuel.set_fraction(s["fuel_pct"] / 100.0 if powered else 0.0)
+        if s.get("hybrid"):
+            ready = bool(s.get("ready"))
+            self.power.set_values(s.get("power_pct", 0.0) if ready else 0.0, s.get("power_kw", 0.0), s["rpm"], ready)
+            self.battery.set_values(s.get("soc", 0.0), s.get("batt_kw", 0.0), powered or bool(s.get("charging")))
         auto = bool(s.get("automatic"))
         self.info.gear = gear_label(s)
         self.info.odometer = s["odometer_km"]
@@ -395,8 +577,6 @@ class Cluster(QWidget):
             self.info.message, self.info.message_color = f"CHARGING {s.get('soc', 0.0):.0f} %", GREEN
         elif hyb and s.get("selector_refused"):
             self.info.message, self.info.message_color = "PRESS BRAKE TO SHIFT", AMBER
-        elif hyb and s.get("ready"):
-            self.info.message, self.info.message_color = f"BATTERY {s.get('soc', 0.0):.0f} %", GREEN
         elif auto and s.get("selector_refused"):
             self.info.message, self.info.message_color = "PRESS BRAKE TO SHIFT", AMBER
         elif auto and s["key"] == 3 and not s["starter"]:
@@ -435,7 +615,7 @@ class Cluster(QWidget):
             self.lamps[k].set_state(v)
 
     def tick(self) -> None:
-        for w in (self.tach, self.speedo, self.temp, self.fuel):
+        for w in (self.tach, self.power, self.speedo, self.temp, self.fuel, self.battery):
             w.tick()
         for lamp in self.lamps.values():
             lamp.tick()
