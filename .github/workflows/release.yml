@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Builds the Windows and macOS binaries (each build script ends with a smoke test of what it built).
+#  - Run by hand (Actions → Release binaries → Run workflow): the binaries are kept as workflow artifacts.
+#  - On a published release: they are also attached to the release and added to its SHA256SUMS.
+# The Linux binaries (AppImage, plain binary) are built locally: packaging/appimage/build.sh, build_linux.sh.
+name: Release binaries
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - name: Build and smoke-test
+        shell: pwsh
+        run: packaging\build_windows.ps1
+      - name: Name the binary
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path pyproject.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item dist\ecusim.exe "out\ECU_Simulator-$version-windows-x64.exe"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: out/*
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest  # Apple Silicon
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.release.tag_name || github.ref }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - name: Build and smoke-test
+        run: packaging/build_macos.sh
+      - name: Zip the app
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          mkdir out
+          ditto -c -k --sequesterRsrc --keepParent "dist/ECU Simulator.app" \
+              "out/ECU_Simulator-$version-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+
+  attach:
+    # also after a failed build: whatever was built is attached
+    if: github.event_name == 'release' && !cancelled()
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: out
+          merge-multiple: true
+      - name: Attach to the release and update SHA256SUMS
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          cd out
+          shopt -s nullglob
+          files=(*)
+          [ ${#files[@]} -gt 0 ] || { echo "nothing was built"; exit 1; }
+          gh release upload "$TAG" "${files[@]}" --clobber
+          gh release download "$TAG" --pattern SHA256SUMS --output SHA256SUMS || : > SHA256SUMS
+          for f in "${files[@]}"; do
+            grep -v "[ *]$f\$" SHA256SUMS > SHA256SUMS.tmp || true
+            mv SHA256SUMS.tmp SHA256SUMS
+          done
+          sha256sum "${files[@]}" >> SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" SHA256SUMS --clobber

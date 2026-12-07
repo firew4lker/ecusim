@@ -86,4 +86,11 @@ else:
         icon=ICON,
     )
 if sys.platform == "darwin":
-    app = BUNDLE(exe, name="ECU Simulator.app", icon=ICON, bundle_identifier="org.ecusim.app")
+    # build_macos.sh builds one folder (ECUSIM_ONEDIR): one-file app bundles are deprecated in PyInstaller
+    import re
+
+    with open(os.path.join(ROOT, "ecusim", "__init__.py"), encoding="utf-8") as _f:
+        _version = re.search(r'__version__ = "(.*)"', _f.read()).group(1)
+    app = BUNDLE(coll if os.environ.get("ECUSIM_ONEDIR") else exe, name="ECU Simulator.app", icon=ICON,
+                 bundle_identifier="org.ecusim.app", version=_version,
+                 info_plist={"NSHighResolutionCapable": True})
