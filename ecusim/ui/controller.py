@@ -17,11 +17,22 @@ from ..elm.manager import ElmManager
 from ..faults.manager import FaultSetting
 from ..faults.presets import PresetStore
 from ..obd.can_transport import CanConfig, EcuCanServer
-from ..obd.server import ObdServer, tcm_server
-from ..obd.vehicle_info import TcmInfo, VehicleInfo
+from ..obd.server import ObdServer, hybrid_module_server, tcm_server
+from ..obd.vehicle_info import BmsInfo, HcmInfo, TcmInfo, VehicleInfo
 from ..persistence import CAT_SOAK_TAU_S, COOLANT_SOAK_TAU_S, StateStore, capture, read_config, soaked, write_config
 from ..runtime import RealtimeRunner
 from ..sim import GEARBOXES, Simulator
+
+
+def _clear_module(name: str):
+    """Mode 04 to a hybrid module: clears that module's own codes."""
+
+    def apply(s) -> None:
+        m = getattr(s, name, None)
+        if m is not None:
+            m.dtc.clear()
+
+    return apply
 
 
 class SimController:
@@ -50,6 +61,14 @@ class SimController:
         # The TCM (automatic gearbox) answers as a second module; silent while the car has the manual
         self.obd_tcm = tcm_server(lambda: self.runner.latest_tcm, TcmInfo(vin=self.info.vin, region=self.info.region),
                                   on_clear=self._tcm_mode04)
+        # The hybrid's control module and battery module (DESIGN §18.5); silent on the other cars
+        self.obd_hcm = hybrid_module_server(lambda: self.runner.latest_hcm,
+                                            HcmInfo(vin=self.info.vin, region=self.info.region), {0x0D},
+                                            on_clear=lambda: self.runner.submit(_clear_module("hcm")))
+        self.obd_bms = hybrid_module_server(lambda: self.runner.latest_bms,
+                                            BmsInfo(vin=self.info.vin, region=self.info.region), {0x5B},
+                                            on_clear=lambda: self.runner.submit(_clear_module("bms")))
+        self.modules = [("TCM", self.obd_tcm.handle), ("HCM", self.obd_hcm.handle), ("BMS", self.obd_bms.handle)]
         self.can: EcuCanServer | None = None
         self.can_cfg: CanConfig | None = None
         self.can_error = ""
@@ -57,7 +76,7 @@ class SimController:
         self.presets = PresetStore(Path(state_dir) / "presets.json" if state_dir is not None else None)
         self.runner.start()
         car = CarLink(self.obd.handle, self.runner.powered, lambda: float(self.runner.latest.get("vbatt", 12.6)),
-                      self._car_bus, modules=[("TCM", self.obd_tcm.handle)])
+                      self._car_bus, modules=self.modules)
         self.elm = ElmManager(car, self.config_path)
 
     @property
@@ -178,7 +197,7 @@ class SimController:
     # ------------------------------------------------------------------ CAN
     def connect_can(self, cfg: CanConfig) -> None:
         self.disconnect_can()
-        srv = EcuCanServer(cfg, self.obd.handle, self.runner.powered, modules=[("TCM", self.obd_tcm.handle)])
+        srv = EcuCanServer(cfg, self.obd.handle, self.runner.powered, modules=self.modules)
         try:
             srv.start()
         except Exception as e:  # python-can raises many types depending on the backend

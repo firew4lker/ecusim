@@ -46,6 +46,16 @@ def tcm_snapshot(sim: "Simulator") -> dict | None:
     return d
 
 
+def module_snapshot(sim: "Simulator", name: str) -> dict | None:
+    """What the hybrid's HCM or BMS answers (None: not fitted, it stays silent)."""
+    m = sim.hcm if name == "HCM" else sim.bms if name == "BMS" else None
+    if m is None:
+        return None
+    d = m.obd_values()
+    d["powered"] = sim.driver.ecu_powered
+    return d
+
+
 def diag_snapshot(sim: "Simulator") -> dict:
     e = sim.ecu
     d = e.obd_values(sim.readings)

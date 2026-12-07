@@ -17,6 +17,7 @@ from ..core.signals import KEY_START, DriverInputs, HybridCommand, HybridReading
 from ..core.tables import Table1D, clamp
 from ..ecu.diag.dtc import DtcManager
 from ..plant.engine import RPM_PER_RADS
+from ..tcm import _Debounce
 
 WHEEL_RADIUS_M = 0.305
 
@@ -83,9 +84,21 @@ class HCM:
         self.engine_rpm = 0.0
         self.refused = ""  # why READY or EV mode was refused (for the cluster)
         self._readings = HybridReadings()
+        self.start_t = 0.0  # MG1 spinning the engine without it running
+        self.engine_failed = False  # P0A0F: the engine will not start; EV and limp only
+        self.mg1_failed = False  # no generator: the engine cannot be held, EV only
+        self.mg2_failed = False  # no traction motor: the car cannot move
+        self.dcdc_t = 0.0
+        self._checks = {
+            "mg2_pos": _Debounce("P0A3F", 0.2, 5.0),
+            "mg1_pos": _Debounce("P0A4B", 0.2, 5.0),
+            "inv_hot": _Debounce("P0A78", 5.0, 30.0),
+            "inv_cool": _Debounce("P0A93", 5.0, 60.0),
+            "dcdc": _Debounce("P0A94", 10.0, 30.0),
+        }
 
     def _capture(self) -> dict:
-        return {"vss": self.v_kmh, "rpm": self.engine_rpm, "soc": 0.0}
+        return {"vss": self.v_kmh, "rpm": self.engine_rpm}
 
     def power_down(self) -> None:
         if self.powered:
@@ -118,6 +131,18 @@ class HCM:
         self.powered = True
         self._readings = r
         self.engine_rpm = engine_rpm
+        rep = self.dtc.report
+        k = self._checks
+        live = bms.ready
+        if k["mg2_pos"].update(dt, not r.mg2_ok, rep, testable=live):
+            self.mg2_failed = True
+        if k["mg1_pos"].update(dt, not r.mg1_ok, rep, testable=live):
+            self.mg1_failed = True
+        k["inv_hot"].update(dt, r.inverter_temp_c > 100.0, rep, testable=live)
+        # the inverter's coolant pump reports its speed; no signal (or a hot inverter) means no flow
+        k["inv_cool"].update(dt, not r.inv_pump_ok or r.inverter_temp_c > 75.0, rep, testable=live)
+        # DC-DC: the 12 V system must sit at charging voltage once READY
+        k["dcdc"].update(dt, r.aux_v < 12.8, rep, testable=live and self.cmd.dcdc)
 
         # ---- READY: start button (key to START) with the brake pressed; the BMS closes the contactors
         if key == KEY_START and not self.want_ready:
@@ -183,6 +208,8 @@ class HCM:
         ev_limit = c.ev_max_kmh if not self.ev_button else min(c.ev_max_kmh, 50.0)
         want_on = self.ready and (p_need > p_on or v > ev_limit or soc < c.soc_low or battery_short
                                   or ecm.inspection or pedal > 0.9)
+        if self.engine_failed or self.mg1_failed:
+            want_on = False  # limp: electric only, as far as the battery goes
         if self.ev_button and want_on and not (v > ev_limit or soc < c.soc_low or battery_short or pedal > 0.9):
             want_on = False  # EV mode: stay electric while the battery and the speed allow it
         want_off = (not self.ready) or (p_need < p_off and v < ev_limit - 5.0 and soc > c.soc_low + 0.03
@@ -201,6 +228,17 @@ class HCM:
         else:
             self.t_off += dt
         running = ecm.mode == "run"
+        # P0A0F: MG1 has spun the engine for 3 s and it has not started (no fuel, no spark, no compression), or
+        # it is "running" only because MG1 keeps driving it (fuelled, but making no torque of its own)
+        dead = running and self.t_on > 2.0 and self.t_e_req > 15.0 and self.cmd.mg1_nm > 5.0
+        if self.engine_on and ((not running and engine_rpm > 600.0) or dead):
+            self.start_t += dt
+            if self.start_t > 3.0:
+                rep("P0A0F", True)
+                self.engine_failed = True
+                self.engine_on = False
+        else:
+            self.start_t = 0.0
 
         # ---- engine operating point (efficiency line) and the ECM's requests
         if self.engine_on:
@@ -236,7 +274,7 @@ class HCM:
         # ---- MG2: what the wheels need beyond the planetary's share
         t_ring_pg = -t1 * R / S
         t2 = (t_w / s.ring_to_wheel - t_ring_pg) / s.mg2_reduction if self.ready else 0.0
-        t2 = clamp(t2, -s.mg2_torque_nm, s.mg2_torque_nm)
+        t2 = clamp(t2, -s.mg2_torque_nm, s.mg2_torque_nm) if not self.mg2_failed else 0.0
         # ---- keep the battery inside its limits
         w1 = r.mg1_rpm / RPM_PER_RADS
         w2 = r.mg2_rpm / RPM_PER_RADS
@@ -269,3 +307,19 @@ class HCM:
     @property
     def mil(self) -> bool:
         return self.dtc.mil_on
+
+    def obd_values(self) -> dict:
+        """What the HCM answers on the diagnostic bus (DESIGN §18.5)."""
+        d = self.dtc
+        return {
+            "running": self.ready,
+            "mon01": ((0x80 if self.mil else 0x00) | min(len(d.confirmed), 0x7F), 0x04, 0x00, 0x00),
+            "obd_standard": 0x06,
+            "vss": self.v_kmh,
+            "rpm": self.engine_rpm,
+            "dtc_confirmed": tuple(d.confirmed),
+            "dtc_pending": tuple(d.pending),
+            "dtc_permanent": tuple(d.permanent),
+            "freeze_frame": (d.freeze_frame.code, d.freeze_frame.values) if d.freeze_frame else None,
+            "mode06": {},
+        }

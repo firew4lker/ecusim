@@ -344,6 +344,7 @@ class ECM:
             "wb_pump_ma": r.wb_pump_ma,
             "lambda_cmd": f.lambda_cmd if running else 0.0,
             "obd_standard": 0x06,
+            "fuel_type": 0x11 if self.hybrid else 0x01,  # PID 51: 17 = hybrid gasoline
             "run_time": self.t_run if running else 0.0,
             "dist_mil": d.dist_mil_km,
             "dist_clear": d.dist_since_clear_km,

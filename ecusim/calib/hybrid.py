@@ -41,7 +41,7 @@ class HybridSpec:
     # High-voltage battery (lithium-ion, cells in series, 4 modules)
     cells: int = 60
     cell_ah: float = 6.5
-    cell_r_ohm: float = 0.0032  # at 25 °C, new
+    cell_r_ohm: float = 0.0015  # at 25 °C, new (≈ 0.09 Ω for the pack)
     modules: int = 4
     batt_heat_j_k: float = 25000.0
     batt_ua_w_k: float = 2.0  # to the air around it
@@ -74,7 +74,7 @@ PLUGIN_SPEC = HybridSpec(
     mg2_power_kw=120.0,
     cells=96,
     cell_ah=40.0,
-    cell_r_ohm=0.0011,
+    cell_r_ohm=0.0008,
     batt_heat_j_k=160000.0,
     batt_ua_w_k=4.0,
     batt_fan_ua_w_k=60.0,  # liquid cooling loop

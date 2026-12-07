@@ -203,7 +203,7 @@ class Simulator:
             "ac": float(self.driver.ac),
             "ambient_c": self.env.ambient_c,
             "fuel_pct": p.fuel_l / p.tank_l * 100.0,
-            "mil": float(e.diag.mil),
+            "mil": float(max(e.diag.mil, int(bool(self.hcm and (self.hcm.mil or self.bms.mil))))),
             "epc": float(e.epc),
             "limp": float(e.limp),
             "knock_retard": max(e.spark.knock_retard),

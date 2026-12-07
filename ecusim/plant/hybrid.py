@@ -265,9 +265,10 @@ class HybridPlant(Plant):
         cool = self.env.ambient_c + 10.0 if not self.inverter_pump_failed else self.inverter_temp_c
         for m in (self.mg1, self.mg2):
             m.heat(dt, cool)
-        loss = sum(abs(m.torque * m.omega) * (1.0 - m.eff) for m in (self.mg1, self.mg2)) * 0.5
-        ua = 2.0 if self.inverter_pump_failed else 60.0
-        self.inverter_temp_c += dt * (loss - ua * (self.inverter_temp_c - self.env.ambient_c)) / 8000.0
+        live = bat.contactors
+        loss = (0.04 * (abs(self.mg1.elec_w) + abs(self.mg2.elec_w)) + 150.0) if live else 0.0
+        ua = 8.0 if self.inverter_pump_failed else 60.0  # coolant flow; without it only the housing sheds heat
+        self.inverter_temp_c += dt * (loss - ua * (self.inverter_temp_c - self.env.ambient_c)) / 4000.0
         hot = max(self.inverter_temp_c, self.mg1.temp_c, self.mg2.temp_c)
         derate = clamp((150.0 - hot) / 30.0, 0.2, 1.0)
         self.mg1.derate = self.mg2.derate = derate

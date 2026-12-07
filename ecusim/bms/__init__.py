@@ -26,7 +26,7 @@ class BmsCal:
     insulation_min_kohm: float = 100.0  # below this: isolation fault, the contactors stay open
     fan_on_c: float = 33.0
     fan_full_c: float = 45.0
-    imbalance_v: float = 0.25  # per cell, between modules
+    imbalance_v: float = 0.05  # per cell, between modules (a whole module ≈ 0.75 V)
     temp_spread_c: float = 15.0
 
 
@@ -56,13 +56,17 @@ class BMS:
         self.temp_c = 15.0
         self.fault_shutdown = False
         self._t_on = 0.0
+        self._fan_test_until = 0.0
         self._soc_set = False
         self._readings = HybridReadings()
         self._checks = {
             "iso": _Debounce("P0AA6", 1.0, 30.0),
             "hvil": _Debounce("P0A0A", 0.3, 5.0),
-            "t1_lo": _Debounce("P0AC0", 1.0), "t2_lo": _Debounce("P0AC5", 1.0), "t3_lo": _Debounce("P0ACA", 1.0),
-            "imbalance": _Debounce("P0A7F", 20.0, 60.0),
+            # temperature sensor circuits: low (shorted, reads hot) / high (open, reads cold)
+            **{f"t{i}_lo": _Debounce("P0A9D", 1.0) for i in range(3)},
+            **{f"t{i}_hi": _Debounce("P0A9E", 1.0) for i in range(3)},
+            "t_range": _Debounce("P0A9C", 10.0, 30.0),
+            "imbalance": _Debounce("P0A80", 20.0, 60.0),  # voltage difference between modules: replace pack
             "hot": _Debounce("P0A7E", 10.0, 30.0),
             "fan": _Debounce("P0A81", 5.0),
             "current": _Debounce("P0ABF", 2.0),
@@ -102,12 +106,16 @@ class BMS:
 
         # ---- temperatures (three sensors), cooling fan
         t_ok = [0.1 < v < 4.9 for v in r.batt_temp_v]
-        for i, name in enumerate(("t1_lo", "t2_lo", "t3_lo")):
-            k[name].update(dt, not t_ok[i], rep)
+        for i, v in enumerate(r.batt_temp_v):
+            k[f"t{i}_lo"].update(dt, v <= 0.1, rep)
+            k[f"t{i}_hi"].update(dt, v >= 4.9, rep)
         temps = [t for t, ok in zip(r.batt_temp_c, t_ok) if ok] or [45.0]  # all failed: assume warm, limit power
         self.temp_c = max(temps)
+        k["t_range"].update(dt, len(temps) > 1 and max(temps) - min(temps) > c.temp_spread_c, rep)
         self.fan = clamp((self.temp_c - c.fan_on_c) / (c.fan_full_c - c.fan_on_c), 0.0, 1.0) if self.contactors \
             else 0.0
+        if self.contactors and self._t_on < self._fan_test_until:
+            self.fan = max(self.fan, 0.5)  # short self-test of the fan after READY
         k["fan"].update(dt, not r.fan_ok, rep, testable=self.fan > 0.3)
         k["hot"].update(dt, self.temp_c > 55.0, rep)
 
@@ -120,6 +128,15 @@ class BMS:
         per_cell = [v / (cells / self.spec.modules) for v in r.module_v]
         spread = max(per_cell) - min(per_cell)
         k["imbalance"].update(dt, spread > c.imbalance_v, rep, testable=self.contactors)
+        # state of health: an aged pack shows more voltage sag per amp than a new one (learned slowly)
+        if self.contactors and abs(r.batt_a) > 15.0:
+            r_meas = (cells * CELL_OCV(self.soc) - r.batt_v_cells) / r.batt_a
+            r_new = cells * self.spec.cell_r_ohm * (1.0 if self.temp_c >= 25.0 else
+                                                   2.718 ** ((25.0 - self.temp_c) / 22.0))
+            soh = clamp(1.0 - 0.5 * (r_meas / r_new - 1.0), 0.0, 1.0)
+            self.soh += (soh - self.soh) * min(1.0, dt / 30.0)
+        if self.soh < 0.55:
+            rep("P0A7F", True)  # pack deterioration (resistance grown, capacity lost)
 
         # ---- current sensor plausibility: the pack's voltage moves with current; a dead sensor reads nothing
         sag = (r.batt_v_cells - cells * CELL_OCV(self.soc))
@@ -133,6 +150,7 @@ class BMS:
                 if self._pre_t >= c.precharge_s:
                     self.contactors = True
                     self.precharge = False
+                    self._fan_test_until = self._t_on + 6.0
         else:
             self.contactors = False
             self.precharge = False
@@ -149,3 +167,18 @@ class BMS:
     @property
     def mil(self) -> bool:
         return self.dtc.mil_on
+
+    def obd_values(self) -> dict:
+        """What the BMS answers on the diagnostic bus (DESIGN §18.5)."""
+        d = self.dtc
+        return {
+            "running": self.contactors,
+            "mon01": ((0x80 if self.mil else 0x00) | min(len(d.confirmed), 0x7F), 0x04, 0x00, 0x00),
+            "obd_standard": 0x06,
+            "batt_life": self.soh * 100.0,
+            "dtc_confirmed": tuple(d.confirmed),
+            "dtc_pending": tuple(d.pending),
+            "dtc_permanent": tuple(d.permanent),
+            "freeze_frame": (d.freeze_frame.code, d.freeze_frame.values) if d.freeze_frame else None,
+            "mode06": {},
+        }

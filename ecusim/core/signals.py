@@ -182,6 +182,7 @@ class HybridReadings:
     hvil_ok: bool = True
     precharged: bool = False  # bus voltage has reached the pack voltage
     dcdc_ok: bool = True
+    inv_pump_ok: bool = True  # inverter coolant pump speed feedback
     aux_v: float = 12.6  # 12 V system
     fan_ok: bool = True
     # plug-in

@@ -52,6 +52,7 @@ class HybridSensors(Sensors):
         h.hvil_ok = not bat.hvil_open
         h.precharged = bat.contactors
         h.dcdc_ok = not plant.dcdc_failed
+        h.inv_pump_ok = not plant.inverter_pump_failed
         h.aux_v = plant.elec.bus_v
         h.fan_ok = not bat.fan_failed
         h.plug_state = plant.plug_state() if hasattr(plant, "plug_state") else "none"
