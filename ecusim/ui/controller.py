@@ -47,6 +47,7 @@ class SimController:
         self.config_path = Path(state_dir) / "config.json" if state_dir is not None else None
         gb = gearbox or read_config(self.config_path, "vehicle").get("gearbox", "manual")
         gearbox = gb if gb in GEARBOXES else "manual"
+        self._gearbox_choice = gearbox  # manual or automatic: what a conventional engine gets after a hybrid
         en = engine or read_config(self.config_path, "vehicle").get("engine", DEFAULT_ENGINE)
         engine = en if en in ENGINES else DEFAULT_ENGINE
         self.info.fit_engine(engine)
@@ -87,6 +88,7 @@ class SimController:
         """Fit the manual or the automatic gearbox (DESIGN §15.1). It changes the car: key off first."""
         if gearbox not in GEARBOXES:
             raise ValueError(gearbox)
+        self._gearbox_choice = gearbox
         if gearbox == self.gearbox:
             return
 
@@ -118,7 +120,9 @@ class SimController:
             return
 
         def build(old: Simulator) -> Simulator:
-            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=old.gearbox, engine=engine)
+            # leaving a hybrid (its eCVT): the conventional engines get the manual or automatic chosen before
+            gearbox = old.gearbox if old.gearbox in GEARBOXES else self._gearbox_choice
+            new = Simulator(ambient_c=old.env.ambient_c, baro_kpa=old.env.baro_kpa, gearbox=gearbox, engine=engine)
             th = old.plant.thermal
             if th.coolant_c > old.env.ambient_c + 1.0:
                 new.plant.set_warm(th.coolant_c, th.oil_c, old.plant.exhaust.cat_c)
@@ -407,8 +411,9 @@ class SimController:
             old.tcm.power_down()
             if new.tcm is not None:
                 new.tcm.dtc.load(old.tcm.dtc.export())
-        if old.hcm is not None and new.hcm is not None:
-            # the same battery, still as charged; the modules keep their learning and codes
+        if old.hcm is not None and new.hcm is not None and old.engine == new.engine:
+            # the same battery, still as charged; the modules keep their learning and codes (the hybrid and the
+            # plug-in have different batteries and modules: changing between them starts the new one fresh)
             new.plant.battery.soc = old.plant.battery.soc
             new.plant.battery.age = old.plant.battery.age
             new.bms.soc, new.bms.soh = old.bms.soc, old.bms.soh

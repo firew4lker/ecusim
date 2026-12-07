@@ -205,3 +205,10 @@ def test_readiness_needs_the_engine_or_inspection_mode():
     sim.driver.pedal = 0.25
     sim.run(30.0)
     assert sim.ecu.mode == "run" and sim.hcm.engine_on
+
+
+def test_the_ecvt_belongs_to_the_hybrids():
+    assert Simulator(engine="2.0h", gearbox="ecvt").gearbox == "ecvt"
+    assert Simulator(engine="2.0p", gearbox="automatic").gearbox == "ecvt"
+    with pytest.raises(ValueError):
+        Simulator(engine="1.6", gearbox="ecvt")

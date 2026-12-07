@@ -26,10 +26,11 @@ GEARBOXES = ("manual", "automatic")
 class Simulator:
     def __init__(self, ambient_c: float = 15.0, baro_kpa: float = 101.3, seed: int = 1, gearbox: str = "manual",
                  engine: str = DEFAULT_ENGINE):
-        if gearbox not in GEARBOXES:
-            raise ValueError(f"gearbox must be one of {GEARBOXES}")
         if engine not in ENGINES:
             raise ValueError(f"engine must be one of {ENGINES}")
+        hybrid = variant(engine).family == "hybrid"
+        if gearbox not in GEARBOXES and not (hybrid and gearbox == "ecvt"):
+            raise ValueError(f"gearbox must be one of {GEARBOXES}")
         self.gearbox = gearbox
         self.engine = engine
         self.variant = v = variant(engine)
@@ -39,7 +40,6 @@ class Simulator:
         self.env = Environment(ambient_c=ambient_c, baro_kpa=baro_kpa)
         self.family = v.family
         diesel = v.family == "diesel"
-        hybrid = v.family == "hybrid"
         if hybrid:
             self.gearbox = gearbox = "ecvt"  # the power split is the transmission (DESIGN §18.1)
         if diesel:

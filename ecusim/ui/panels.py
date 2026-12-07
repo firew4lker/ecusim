@@ -703,6 +703,11 @@ class EnvironmentPanel(QWidget):
             self.plug_widget.setVisible(plug_in)
             if self._plug_row_label is not None:
                 self._plug_row_label.setVisible(plug_in)
+        plugged = bool(self.ctl.latest.get("plugged"))
+        if self.plug.isChecked() != plugged:  # e.g. a newly fitted engine starts unplugged
+            self.plug.blockSignals(True)
+            self.plug.setChecked(plugged)
+            self.plug.blockSignals(False)
         diesel = bool(self.ctl.latest.get("diesel"))
         if self.soot_widget.isVisible() != diesel:
             self.soot_widget.setVisible(diesel)

@@ -7,6 +7,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+import traceback
 from typing import Callable
 
 from .obd.datasource import diag_snapshot, module_snapshot, tcm_snapshot
@@ -73,7 +74,10 @@ class RealtimeRunner:
                     fn = self._cmds.get_nowait()
                 except queue.Empty:
                     break
-                fn(self.sim)
+                try:
+                    fn(self.sim)
+                except Exception:  # noqa: BLE001 - a failed command must not stop the simulation
+                    traceback.print_exc()
             now = time.monotonic()
             if not self.paused:
                 owed += (now - last) * self.time_scale / dt

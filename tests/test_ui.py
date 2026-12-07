@@ -454,3 +454,33 @@ def test_hybrid_in_the_ui(app, win):
     assert not win.faults._items["coil"].isHidden()  # the hybrid's engine is the petrol engine
     ctl.set_key("off")
     pump(app, 0.3)
+
+
+
+def test_changing_between_the_hybrids_and_back(app, win):
+    """Plug-in ↔ hybrid ↔ conventional: the simulation keeps running, the Environment tab follows, and a
+    conventional engine gets the gearbox chosen before the hybrid."""
+    ctl, vinfo, env = win.ctl, win.vinfo, win.env
+    vinfo.gearbox.setCurrentIndex(vinfo.gearbox.findData("automatic"))
+    vinfo._fit_gearbox()
+    assert wait_for(app, lambda: ctl.gearbox == "automatic", 2.0)
+    for engine, plug_row, gearbox in (("2.0p", True, "ecvt"), ("2.0h", False, "ecvt"), ("2.0p", True, "ecvt"),
+                                      ("1.6", False, "automatic")):
+        win.tabs.setCurrentWidget(vinfo)
+        vinfo.engine.setCurrentIndex(vinfo.engine.findData(engine))
+        vinfo._fit_engine()
+        assert wait_for(app, lambda: ctl.engine == engine and ctl.latest.get("plug_in", 0.0) == float(plug_row), 2.0)
+        win.tabs.setCurrentWidget(env)
+        pump(app, 0.4)
+        assert ctl.gearbox == gearbox and env.plug_widget.isVisibleTo(win) == plug_row
+        if plug_row:
+            env.plug.setChecked(True)
+            assert wait_for(app, lambda: ctl.latest.get("plugged") == 1.0, 2.0)
+        else:
+            assert not env.plug.isChecked()  # the plug-in's cable stays with the plug-in
+        if engine == "2.0h":
+            ctl.reset_cold()
+            pump(app, 0.3)
+            assert ctl.engine == "2.0h"
+    t0 = ctl.latest["t"]
+    assert wait_for(app, lambda: ctl.latest["t"] > t0, 2.0)  # still running
