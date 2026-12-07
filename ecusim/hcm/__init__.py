@@ -47,6 +47,8 @@ class HcmCal:
     # plug-in: charge-depleting until the battery is down to cd_floor, then charge-sustaining around it
     cd_floor: float = 0.18
     cd_p_on_kw: float = 70.0
+    maintenance_km: float = 500.0  # electric-only distance after which the engine runs once
+    maintenance_s: float = 600.0
 
 
 HYBRID_HCM = HcmCal()
@@ -57,6 +59,7 @@ PLUGIN_HCM = HcmCal(system_kw=120.0, wheel_torque_nm=3000.0, mass_kg=1600.0, ev_
 class HCM:
     def __init__(self, spec: HybridSpec, cal: HcmCal | None = None) -> None:
         self.spec = spec
+        self.ev_km_since_engine = 0.0  # kept across drives (keep-alive memory)
         self.cal = cal or (PLUGIN_HCM if spec.plug_in else HYBRID_HCM)
         self.cmd = HybridCommand()
         self.dtc = DtcManager(capture=self._capture)
@@ -89,6 +92,9 @@ class HCM:
         self.mg1_failed = False  # no generator: the engine cannot be held, EV only
         self.mg2_failed = False  # no traction motor: the car cannot move
         self.dcdc_t = 0.0
+        self.maintenance = False
+        self.te_ramp = 0.0
+        self.p_excess = 0.0
         self._checks = {
             "mg2_pos": _Debounce("P0A3F", 0.2, 5.0),
             "mg1_pos": _Debounce("P0A4B", 0.2, 5.0),
@@ -127,7 +133,13 @@ class HCM:
             self.power_down()
             ecm.engine_request = False
             ecm.engine_demand_pct = 0.0
+            # plug-in charging with the car off: the BMS runs it, the contactors and the DC-DC follow it
+            cmd.contactors = bms.contactors
+            cmd.charge_w = bms.charge_w
+            cmd.batt_fan = bms.fan
+            cmd.dcdc = bms.charging
             return cmd
+        cmd.charge_w = 0.0
         self.powered = True
         self._readings = r
         self.engine_rpm = engine_rpm
@@ -145,8 +157,11 @@ class HCM:
         k["dcdc"].update(dt, r.aux_v < 12.8, rep, testable=live and self.cmd.dcdc)
 
         # ---- READY: start button (key to START) with the brake pressed; the BMS closes the contactors
+        plugged = s.plug_in and r.plug_state != "none"
         if key == KEY_START and not self.want_ready:
-            if drv.brake > 0.1:
+            if plugged:
+                self.refused = "plugged"  # drive-away interlock: unplug first
+            elif drv.brake > 0.1:
                 self.want_ready = True
                 self.refused = ""
             else:
@@ -208,6 +223,13 @@ class HCM:
         ev_limit = c.ev_max_kmh if not self.ev_button else min(c.ev_max_kmh, 50.0)
         want_on = self.ready and (p_need > p_on or v > ev_limit or soc < c.soc_low or battery_short
                                   or ecm.inspection or pedal > 0.9)
+        if s.plug_in and self.ev_km_since_engine > c.maintenance_km and self.ready and v > 5.0:
+            self.maintenance = True
+        if self.maintenance:
+            want_on = True  # maintenance run: oil and fuel circulate, the catalyst and sensors are kept alive
+            if self.engine_on and self.t_on > c.maintenance_s:
+                self.maintenance = False
+                self.ev_km_since_engine = 0.0
         if self.engine_failed or self.mg1_failed:
             want_on = False  # limp: electric only, as far as the battery goes
         if self.ev_button and want_on and not (v > ev_limit or soc < c.soc_low or battery_short or pedal > 0.9):
@@ -227,6 +249,7 @@ class HCM:
             self.t_on += dt
         else:
             self.t_off += dt
+            self.ev_km_since_engine += v * dt / 3600.0
         running = ecm.mode == "run"
         # P0A0F: MG1 has spun the engine for 3 s and it has not started (no fuel, no spark, no compression), or
         # it is "running" only because MG1 keeps driving it (fuelled, but making no torque of its own)
@@ -251,6 +274,21 @@ class HCM:
                 a, b, top = c.line_rpm
                 n_t = clamp(a + b * p_e / 1000.0, a, top)
                 t_e = min(p_e / (n_t / RPM_PER_RADS), c.engine_tmax(n_t))
+            # MG1 must stay inside its speed range: that bounds the engine speed at this road speed
+            S_, R_ = float(s.sun_teeth), float(s.ring_teeth)
+            ring_rpm = r.mg2_rpm / s.mg2_reduction
+            k_ = (S_ + R_) / S_
+            # ... and within its power: reacting the engine's torque at a high MG1 speed needs more than it has
+            t_react = max(t_e, 30.0) / k_
+            mg1_cap = min(0.92 * s.mg1_max_rpm, s.mg1_power_kw * 1000.0 / t_react * RPM_PER_RADS)
+            n_hi = (mg1_cap + R_ / S_ * ring_rpm) / k_
+            n_lo = max(0.0, (-0.92 * s.mg1_max_rpm + R_ / S_ * ring_rpm) / k_)
+            n_t = clamp(n_t, n_lo, n_hi)
+            # bring the engine's torque in gradually after a start (MG1 has to take it over smoothly)
+            self.te_ramp = min(self.te_ramp + 150.0 * dt, 200.0) if running else 0.0
+            t_e = min(t_e, self.te_ramp)
+            # engine running ahead of its target (MG1 at its power limit cannot hold it): ask it for less
+            t_e *= clamp(1.0 - (engine_rpm - n_t - 150.0) / 800.0, 0.0, 1.0)
             self.n_target, self.t_e_req = n_t, t_e
             ecm.engine_request = True
             ecm.engine_demand_pct = clamp(t_e / c.engine_tmax(max(engine_rpm, 800.0)) * 100.0, 0.0, 100.0)
@@ -268,9 +306,20 @@ class HCM:
             err = self.n_target - engine_rpm
             self.i_mg1 = clamp(self.i_mg1 + c.mg1_ki * err * dt, -30.0, 30.0)
             t1 = -t_e_est / k + c.mg1_kp * err + self.i_mg1
-            t1 = clamp(t1, -s.mg1_torque_nm, s.mg1_torque_nm)
+            w1_now = abs(r.mg1_rpm) / RPM_PER_RADS
+            t1_max = s.mg1_torque_nm if w1_now < 1.0 else min(s.mg1_torque_nm, s.mg1_power_kw * 1000.0 / w1_now)
+            t1 = clamp(t1, -t1_max, t1_max)  # what MG1 can really give at this speed
         else:
             self.i_mg1 = 0.0
+        # ---- plug-in, electric driving: the one-way clutch holds the engine, so MG1 can drive the wheels too
+        # (spinning backwards); it takes what MG2 cannot deliver
+        if s.one_way_clutch and self.ready and not self.engine_on and engine_rpm < 50.0 and t_w > 0.0 \
+                and not self.mg1_failed:
+            w2 = abs(r.mg2_rpm) / RPM_PER_RADS
+            mg2_max = s.mg2_torque_nm if w2 < 1.0 else min(s.mg2_torque_nm, s.mg2_power_kw * 1000.0 / w2)
+            extra = t_w / s.ring_to_wheel - mg2_max * s.mg2_reduction
+            if extra > 0.0:
+                t1 = -clamp(extra * S / R, 0.0, s.mg1_torque_nm)
         # ---- MG2: what the wheels need beyond the planetary's share
         t_ring_pg = -t1 * R / S
         t2 = (t_w / s.ring_to_wheel - t_ring_pg) / s.mg2_reduction if self.ready else 0.0
@@ -286,8 +335,13 @@ class HCM:
 
         p1 = elec(t1, w1)
         p_b = p1 + elec(t2, w2) + p_aux
-        if p_b > bms.p_dis_max and t2 * w2 > 0.0 and abs(w2) > 1.0:
-            t2 = max(0.0, bms.p_dis_max - p1 - p_aux) * eff / abs(w2) * math.copysign(1.0, t2)
+        # what the pack actually delivers trims the estimate (MG1 may generate less than commanded)
+        p_meas = r.batt_v_cells * r.batt_a
+        self.p_excess = clamp(self.p_excess + 2.0 * (p_meas - bms.p_dis_max) * dt, 0.0, 40000.0) \
+            if self.ready else 0.0
+        p_allow = bms.p_dis_max - self.p_excess
+        if p_b > p_allow and t2 * w2 > 0.0 and abs(w2) > 1.0:
+            t2 = max(0.0, p_allow - p1 - p_aux) * eff / abs(w2) * math.copysign(1.0, t2)
         elif p_b < -bms.p_chg_max and t2 * w2 < 0.0 and abs(w2) > 1.0:
             t2 = -max(0.0, bms.p_chg_max + p1 + p_aux) / eff / abs(w2) * math.copysign(1.0, w2)
         cmd.mg1_nm, cmd.mg2_nm = t1, t2

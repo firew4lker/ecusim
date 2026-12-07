@@ -41,8 +41,11 @@ class MotorGenerator:
 
     def limit(self, omega: float) -> float:
         """Torque available at this speed (constant torque, then constant power)."""
-        if abs(omega * RPM_PER_RADS) > self.max_rpm:
+        over = abs(omega * RPM_PER_RADS) / self.max_rpm
+        if over > 1.1:
             return 0.0
+        if over > 1.0:
+            return self.torque_max * 0.3 * (1.1 - over) / 0.1 * self.derate  # fading just above rated speed
         t = self.torque_max if abs(omega) < 1.0 else min(self.torque_max, self.power_max / abs(omega))
         return t * self.derate
 
@@ -209,12 +212,21 @@ class HybridPlant(Plant):
         self.aux_w = 0.0
         self.dcdc_w = 0.0
         self.bus_v = 0.0  # HV bus after the contactors
-        self.plug_connected = False
+        self.plug_connected = False  # plug-in: the charging cable is in the port (Environment)
+        self.charger_kw = 3.3  # wallbox / cable rating: 3.3 or 6.6 kW
         self.charge_w = 0.0
         # Fault hooks
         self.inverter_pump_failed = False
         self.dcdc_failed = False
+        self.charger_failed = False
+        self.pilot_fault = False  # the charge point's pilot signal is missing or wrong
         self.starter_interlock = False
+
+    def plug_state(self) -> str:
+        """The pilot signal as the charger sees it (IEC 61851 / J1772 states, simplified)."""
+        if not (self.hybrid.plug_in and self.plug_connected) or self.pilot_fault:
+            return "none"
+        return "charging" if self.charge_w > 0.0 else "connected"
 
     def soak(self, temp_c: float) -> None:
         super().soak(temp_c)
@@ -232,8 +244,8 @@ class HybridPlant(Plant):
         veh.coolant_c, veh.ambient_c = th.coolant_c, self.env.ambient_c
         cmd = self.cmd
         bat = self.battery
-        bat.contactors = cmd.contactors and key_on
-        live = bat.contactors
+        bat.contactors = cmd.contactors  # closed when READY, or for charging with the car off
+        live = bat.contactors and key_on
         self.ecvt.park = cmd.park
         self.ecvt.friction_share = cmd.friction_share if live else 1.0
         self.starter_engaged = False
@@ -256,7 +268,8 @@ class HybridPlant(Plant):
         self.dcdc_w = self.elec.alt_a * self.elec.bus_v / self.hybrid.dcdc_eff if dcdc_on else 0.0
         self.aux_w = (1500.0 if drv.ac and bat.contactors else 0.0)  # electric A/C compressor
         # plug-in charging (an AC charger feeding the pack)
-        self.charge_w = cmd.charge_w * self.hybrid.charger_eff if self.plug_connected else 0.0
+        ok = self.hybrid.plug_in and self.plug_connected and not self.charger_failed and not self.pilot_fault
+        self.charge_w = min(cmd.charge_w, self.charger_kw * 1000.0) * self.hybrid.charger_eff if ok else 0.0
         p = self.mg1.elec_w + self.mg2.elec_w + self.dcdc_w + self.aux_w - self.charge_w
         air = self.env.ambient_c + 0.3 * (self.thermal.underhood_c - self.env.ambient_c)
         bat.step(dt, p, cmd.batt_fan, air)

@@ -42,6 +42,7 @@ class BMS:
         self.dtc = DtcManager(capture=self._capture)
         self.soc = spec.soc_initial
         self.soh = 1.0
+        self.charge_target = self.cal.soc_max  # plug-in: charge up to here (the "charge to" setting)
         self.powered = False
         self._reset()
 
@@ -56,6 +57,8 @@ class BMS:
         self.temp_c = 15.0
         self.fault_shutdown = False
         self._t_on = 0.0
+        self.charging = False
+        self.charge_w = 0.0
         self._fan_test_until = 0.0
         self._soc_set = False
         self._readings = HybridReadings()
@@ -85,11 +88,18 @@ class BMS:
         self.soc, self.soh = soc, soh
 
     # ------------------------------------------------------------------ main step
-    def step(self, dt: float, r: HybridReadings, key: str, want_ready: bool) -> None:
+    def step(self, dt: float, r: HybridReadings, key: str, want_ready: bool, charger_kw: float = 0.0) -> None:
         c = self.cal
+        plugged = self.spec.plug_in and r.plug_state != "none"
         if key not in ("on", KEY_START):
+            if plugged and not self.fault_shutdown:
+                self._charge(dt, r, charger_kw)
+                return
+            self.charge_w = 0.0
             self.power_down()
             return
+        self.charging = False
+        self.charge_w = 0.0
         self.powered = True
         self._t_on += dt
         self._readings = r
@@ -163,6 +173,37 @@ class BMS:
         f_chg = clamp((c.soc_max - self.soc) / 0.05, 0.0, 1.0)
         self.p_dis_max = c.p_discharge_kw * 1000.0 * f_temp * f_dis if self.contactors else 0.0
         self.p_chg_max = c.p_charge_kw * 1000.0 * f_temp * f_chg if self.contactors else 0.0
+
+    def _charge(self, dt: float, r: HybridReadings, charger_kw: float) -> None:
+        """Plug-in charging with the car switched off: the BMS wakes up, closes the contactors and asks the
+        charger for power, tapering near full."""
+        c = self.cal
+        self.powered = True
+        self._readings = r
+        if not self._soc_set:
+            self.soc = clamp(_OCV_TO_SOC(r.batt_v_cells / self.spec.cells), 0.0, 1.0)
+            self._soc_set = True
+        cap = self.spec.cell_ah * self.soh
+        self.soc = clamp(self.soc - r.batt_a * dt / (3600.0 * cap), 0.0, 1.0)
+        temps = [t for t, v in zip(r.batt_temp_c, r.batt_temp_v) if 0.1 < v < 4.9] or [45.0]
+        self.temp_c = max(temps)
+        full = self.soc >= self.charge_target
+        self.charging = not full
+        if self.charging:
+            if not self.contactors:
+                self._pre_t += dt
+                if self._pre_t >= c.precharge_s:
+                    self.contactors = True
+            taper = clamp((c.soc_max - self.soc) / 0.05, 0.05, 1.0)
+            f_temp = clamp((self.temp_c - 0.0) / 15.0, 0.2, 1.0) * clamp((50.0 - self.temp_c) / 10.0, 0.0, 1.0)
+            self.charge_w = charger_kw * 1000.0 * taper * f_temp if self.contactors else 0.0
+        else:
+            self.contactors = False
+            self._pre_t = 0.0
+            self.charge_w = 0.0
+        self.fan = clamp((self.temp_c - c.fan_on_c) / (c.fan_full_c - c.fan_on_c), 0.0, 1.0) if self.contactors \
+            else 0.0
+        self.ready = False
 
     @property
     def mil(self) -> bool:

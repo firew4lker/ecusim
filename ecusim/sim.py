@@ -115,7 +115,7 @@ class Simulator:
             # the hybrid's modules: the BMS (battery, contactors) and the HCM (the powertrain's master)
             hr = self.sensors.update_hybrid(self.dt, self.plant, self.driver)
             key = self.driver.key
-            self.bms.step(self.dt, hr, key, hcm.want_ready)
+            self.bms.step(self.dt, hr, key, hcm.want_ready, self.plant.charger_kw)
             cmd = hcm.step(self.dt, hr, self.driver, key, self.ecu, self.bms, self.readings.rpm,
                            self.readings.vss_kmh)
             self.plant.cmd = cmd
