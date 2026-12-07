@@ -38,7 +38,7 @@ jobs:
           Copy-Item dist\ecusim.exe "dist\$file"
           "file=$file" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.name.outputs.file }}
           path: dist/${{ steps.name.outputs.file }}
