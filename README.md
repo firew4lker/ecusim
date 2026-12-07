@@ -55,7 +55,13 @@ dist/ecusim tester --interface socketcan --channel can1
 
 The Linux binary runs on distributions with glibc as new as the build machine's or newer. Build
 Windows and macOS binaries on those systems with `packaging/build_windows.ps1` and
-`packaging/build_macos.sh` (PyInstaller does not cross-compile). On Windows and macOS a CANable with
+`packaging/build_macos.sh` (PyInstaller does not cross-compile). For releases, GitHub Actions builds them
+(`.github/workflows/release.yml`): publishing a release attaches the Windows `.exe` and the macOS apps.
+
+**macOS:** download the zip for your Mac (`arm64` for Apple Silicon, `x86_64` for Intel) and unzip it. The app is
+not signed with an Apple developer ID, so the first start is blocked: open it once, then *System Settings → Privacy
+& Security → Open Anyway* (or `xattr -dr com.apple.quarantine "ECU Simulator.app"`). The command-line program is
+`"ECU Simulator.app/Contents/MacOS/ecusim"` (headless, tester, `--help`). On Windows and macOS a CANable with
 candleLight firmware is used through `--interface gs_usb --channel 0` (Windows needs the WinUSB driver,
 e.g. installed with Zadig), or flash the slcan firmware and use `--interface slcan --channel COM3`.
 
